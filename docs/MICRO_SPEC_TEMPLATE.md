@@ -7,10 +7,13 @@ planes ollama local/
 └── <Nombre Completo del Plan>/
     ├── 01-fase-uno.md
     ├── 02-fase-dos.md
-    └── 03-fase-tres.md
+    ├── ...
+    └── NN-fase-n.md
 ```
 
-Run `local-coder init-plan "<Nombre Completo del Plan>"` to scaffold the folder, or run all phases sequentially on a single `local-coder/*` branch with:
+*(Un plan puede tener **N fases** — tantas como necesite el objetivo real, no un número fijo. Los archivos se ejecutan en orden numérico natural: `01`, `02`, ..., `10`, ..., `NN`.)*
+
+Run `local-coder init-plan "<Nombre Completo del Plan>" --phases <N>` (por ejemplo `--phases 5`) to scaffold the folder, or run all phases sequentially on a single `local-coder/*` branch with:
 
 ```bash
 local-coder plan-dir "planes ollama local/<Nombre Completo del Plan>" --repo /path/to/repo --verify "npm test"
@@ -65,7 +68,7 @@ Cuando un agente en la nube ya diseñó la arquitectura, pídele exportar el pla
 
 ```text
 Exporta este plan a la carpeta `planes ollama local/<Nombre Completo del Plan>/`,
-creando un archivo `.md` numerado por fase (`01-<slug>.md`, `02-<slug>.md`, ...).
+creando N archivos `.md` numerados (uno por cada fase que realmente necesite el plan: `01-<slug>.md`, `02-<slug>.md`, ..., `NN-<slug>.md`, sin limitarse a un número fijo de fases).
 
 Reglas estrictas para cada archivo (compatible con mi agente local ollama-local-coder):
 - Máximo 120 líneas por archivo.
