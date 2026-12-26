@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { JobManager } from '../src/job-manager.mjs';
+import { classifyModelTag, recommendModelsFromInstalled } from '../src/model-catalog.mjs';
 import { SessionStore } from '../src/session-store.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -150,4 +151,29 @@ test('JobManager runs asynchronously, pauses for approval, approves, and cancels
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('model-catalog classifies diverse user models and suggests optimal roles', () => {
+  assert.equal(classifyModelTag('deepseek-coder:6.7b').role, 'code');
+  assert.equal(classifyModelTag('codestral:22b').role, 'architect');
+  assert.equal(classifyModelTag('nomic-embed-text:latest').role, 'embed');
+  assert.equal(classifyModelTag('llama3.2-vision:11b').role, 'vision');
+  assert.equal(classifyModelTag('llama3.2:3b').role, 'general');
+
+  const rec = recommendModelsFromInstalled([
+    'deepseek-coder:6.7b',
+    'codestral:22b',
+    'nomic-embed-text:latest',
+    'llama3.2:3b',
+  ]);
+  assert.equal(rec.suggested.codeModel, 'deepseek-coder:6.7b');
+  assert.equal(rec.suggested.verifyModel, 'codestral:22b');
+  assert.equal(rec.suggested.embedModel, 'nomic-embed-text:latest');
+  assert.equal(rec.missingTips.length, 0);
+  assert.equal(rec.hardwareTiers.length, 4);
+
+  const minimal = recommendModelsFromInstalled(['llama3.2:3b']);
+  assert.equal(minimal.suggested.codeModel, 'llama3.2:3b');
+  assert.equal(minimal.suggested.verifyModel, 'llama3.2:3b');
+  assert.ok(minimal.missingTips.length >= 1);
 });

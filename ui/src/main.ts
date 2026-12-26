@@ -386,6 +386,69 @@ root.addEventListener('click', async (ev) => {
     } else if (action === 'close-diff') {
       state.diffModal = null;
       paint();
+    } else if (action === 'open-guide') {
+      state.guideModal = { open: true, tab: state.guideModal.tab || 'start' };
+      paint();
+    } else if (action === 'close-guide') {
+      state.guideModal = { ...state.guideModal, open: false };
+      paint();
+    } else if (action === 'guide-tab') {
+      state.guideModal = { open: true, tab: (el.dataset.tab as any) || 'start' };
+      paint();
+    } else if (action === 'open-models') {
+      state.modelsModalOpen = true;
+      paint();
+    } else if (action === 'close-models') {
+      state.modelsModalOpen = false;
+      paint();
+    } else if (action === 'save-models') {
+      const codeSel = document.getElementById('lc-model-code') as HTMLSelectElement | null;
+      const verifySel = document.getElementById('lc-model-verify') as HTMLSelectElement | null;
+      const ctxSel = document.getElementById('lc-model-ctx') as HTMLSelectElement | null;
+      await updateActiveSettings({
+        codeModel: codeSel?.value || '',
+        verifyModel: verifySel?.value || '',
+        numCtx: Number.parseInt(ctxSel?.value || '8192', 10) || 8192,
+      });
+      state.modelsModalOpen = false;
+      showToast('Modelos guardados en esta hoja.');
+    } else if (action === 'apply-suggested-models') {
+      const sug = state.modelCatalog?.suggested || {};
+      await updateActiveSettings({
+        codeModel: sug.codeModel || '',
+        verifyModel: sug.verifyModel || '',
+      });
+      state.modelsModalOpen = false;
+      showToast(`Aplicados: ${sug.codeModel || 'auto'} / ${sug.verifyModel || 'auto'}`);
+    } else if (action === 'toggle-tips') {
+      state.showTips = !state.showTips;
+      paint();
+    } else if (
+      action === 'quick-dry-run' ||
+      action === 'quick-plan-dir' ||
+      action === 'quick-tests' ||
+      action === 'quick-models'
+    ) {
+      if (!state.activeSession) {
+        const res = await transport.callTool('app_create_session', {
+          title: `Hoja ${state.sessions.length + 1}`,
+          repo_dir: state.defaultRepoDir,
+        });
+        await refreshSessions();
+        await loadSession(res.session.id);
+      }
+      if (action === 'quick-dry-run') {
+        await updateActiveSettings({ mode: 'run', dryRun: true });
+      } else if (action === 'quick-plan-dir') {
+        await updateActiveSettings({ mode: 'plan-dir' });
+        await refreshPlans();
+        paint();
+      } else if (action === 'quick-tests') {
+        await updateActiveSettings({ mode: 'test' });
+      } else if (action === 'quick-models') {
+        state.modelsModalOpen = true;
+        paint();
+      }
     } else if (action === 'open-link') {
       ev.preventDefault();
       await transport.openLink(el.dataset.url || '');
@@ -436,6 +499,7 @@ async function bootstrap() {
   state.defaultRepoDir = boot.defaultRepoDir || '';
   state.repoState = boot.repoState || null;
   state.ollama = boot.ollama || null;
+  state.modelCatalog = boot.modelCatalog || null;
   state.sessions = boot.sessions || [];
   state.activeSession = boot.activeSession || null;
   state.plansBaseDir = boot.plansInfo?.baseDir || '';

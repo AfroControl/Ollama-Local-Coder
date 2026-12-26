@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { inspectRepo } from '../src/git-guard.mjs';
+import { recommendModelsFromInstalled } from '../src/model-catalog.mjs';
 import { assertSafeRepoPath } from '../src/patch-engine.mjs';
 import {
   exportPlanFolder,
@@ -441,6 +442,10 @@ export function createAppHandlers({
       ).slice(0, 12);
       const activeSessionId = args.session_id || sessions[0]?.id || null;
       const activeSession = activeSessionId ? await sessionStore.getSession(activeSessionId) : null;
+      const modelCatalog = recommendModelsFromInstalled(
+        ollama?.installedModels || [],
+        ollama?.roleModels || {}
+      );
       return {
         ok: true,
         dataDir: sessionStore.dataDir,
@@ -452,6 +457,7 @@ export function createAppHandlers({
         activeSession,
         activeJobs: jobManager.listActiveJobs(),
         ollama,
+        modelCatalog,
         plansInfo,
       };
     },

@@ -145,6 +145,10 @@ test('MCP App server implements SEP-1865 resources, entrypoints, app-only visibi
     });
     const listed = await client.request('tools/call', { name: 'app_list_sessions', arguments: {} });
     assert.equal(listed.structuredContent.sessions.length, 0);
+
+    const boot = await client.request('tools/call', { name: 'app_get_bootstrap', arguments: { repo_dir: repoDir } });
+    assert.ok(boot.structuredContent.modelCatalog);
+    assert.equal(boot.structuredContent.modelCatalog.hardwareTiers.length, 4);
   } finally {
     await client.close();
     await fs.rm(tmpDir, { recursive: true, force: true });

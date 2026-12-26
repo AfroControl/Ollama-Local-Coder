@@ -5,6 +5,11 @@
   "type": "module",
   "private": false,
   "license": "MIT",
+  "homepage": "https://github.com/AfroControl/Ollama-Local-Coder",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AfroControl/Ollama-Local-Coder.git"
+  },
   "bin": {
     "local-coder": "./bin/local-coder.mjs"
   },

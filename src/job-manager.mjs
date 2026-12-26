@@ -246,6 +246,8 @@ export class JobManager {
         maxSteps,
         maxMinutes,
         numCtx,
+        codeModel: params.codeModel || settings.codeModel || undefined,
+        verifyModel: params.verifyModel || settings.verifyModel || undefined,
         web,
         webQuery,
         webProvider,

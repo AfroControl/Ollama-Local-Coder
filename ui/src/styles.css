@@ -517,6 +517,90 @@ select {
   color: var(--lc-err);
 }
 
+.lc-tip-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: var(--lc-text-2);
+  font-size: 11.5px;
+}
+
+.lc-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+  text-align: left;
+}
+
+.lc-quick-card {
+  border: 1px solid var(--lc-border);
+  background: var(--lc-bg-2);
+  border-radius: 9px;
+  padding: 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--lc-text);
+  text-align: left;
+}
+
+.lc-quick-card:hover {
+  border-color: var(--lc-accent-text);
+  background: var(--lc-bg-3);
+}
+
+.lc-quick-card span {
+  font-size: 11.5px;
+  color: var(--lc-text-2);
+}
+
+.lc-guide-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--lc-border);
+  padding-bottom: 8px;
+}
+
+.lc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.lc-table th,
+.lc-table td {
+  border: 1px solid var(--lc-border);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.lc-table th {
+  background: var(--lc-bg-3);
+  font-weight: 600;
+}
+
+.lc-badge-role {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid var(--lc-border);
+  background: var(--lc-bg-3);
+  color: var(--lc-text);
+  white-space: nowrap;
+}
+
 @media (max-width: 720px) {
   .lc-shell {
     grid-template-columns: 1fr;
@@ -525,5 +609,8 @@ select {
   .lc-sidebar {
     border-right: none;
     border-bottom: 1px solid var(--lc-border);
+  }
+  .lc-quick-grid {
+    grid-template-columns: 1fr;
   }
 }

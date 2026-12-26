@@ -37,6 +37,8 @@ export interface SessionDoc {
     numCtx: number;
     maxSteps: number;
     maxMinutes: number;
+    codeModel?: string;
+    verifyModel?: string;
   };
   activeJob: { jobId: string; status: string; mode: string } | null;
   lastStatus: string;
@@ -73,6 +75,7 @@ export interface AppState {
   defaultRepoDir: string;
   repoState: any;
   ollama: any;
+  modelCatalog: any;
   sessions: SessionSummary[];
   showArchived: boolean;
   searchQuery: string;
@@ -98,6 +101,9 @@ export interface AppState {
   newPlanName: string;
   newPlanPhases: number;
   diffModal: { open: boolean; title: string; diffStat: string; diff: string } | null;
+  guideModal: { open: boolean; tab: 'start' | 'modes' | 'cloud' | 'models' };
+  modelsModalOpen: boolean;
+  showTips: boolean;
   toast: { text: string; isError: boolean } | null;
   capabilities: HostCapabilities;
 }
@@ -109,6 +115,7 @@ export function createInitialState(capabilities: HostCapabilities): AppState {
     defaultRepoDir: '',
     repoState: null,
     ollama: null,
+    modelCatalog: null,
     sessions: [],
     showArchived: false,
     searchQuery: '',
@@ -134,6 +141,9 @@ export function createInitialState(capabilities: HostCapabilities): AppState {
     newPlanName: '',
     newPlanPhases: 3,
     diffModal: null,
+    guideModal: { open: false, tab: 'start' },
+    modelsModalOpen: false,
+    showTips: true,
     toast: null,
     capabilities,
   };

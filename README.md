@@ -92,6 +92,16 @@ npm run install:plugin
 
 For Android Studio External Tools sharing the same history, see [`docs/ANDROID_STUDIO.md`](docs/ANDROID_STUDIO.md).
 
+### Using Your Own Models & In-App Guide
+
+`ollama-local-coder` is **model-agnostic** — it works with any models installed in your local Ollama instance:
+
+- Click **`? Guía`** inside the UI for the interactive 4-tab tutorial (Getting Started, 4 Modes, Gemini/Claude handoff, and Models & Hardware).
+- Click **`⚙ Modelos`** inside the UI to inspect your installed models with auto-detected role badges (`Editor rápido`, `Arquitecto / Revisor`, `Visión / General`, `Embeddings`), choose per-sheet overrides, adjust `num_ctx`, or click **Aplicar recomendados**.
+- Full role catalog and hardware tier table: [`docs/MODELS_AND_HARDWARE.md`](docs/MODELS_AND_HARDWARE.md).
+- **Optional Pixel Agents visualization:** install **Pixel Agents** ([github.com/pablodelucca/pixel-agents](https://github.com/pablodelucca/pixel-agents)) and set `"OLLAMA_PIXEL_AGENTS": "true"` in your `ollama-local-mcp` config (see [`docs/MODELS_AND_HARDWARE.md`](docs/MODELS_AND_HARDWARE.md) for settings).
+- **Non-Ollama `.gguf` models:** LM Studio / `llama.cpp` / vLLM `/v1` servers are not connected directly yet, but existing `.gguf` files can be imported into Ollama without re-downloading (`Modelfile` + `ollama create`).
+
 ### Multi-Phase Plan Folders (`planes ollama local/`)
 
 Keep plans written by Gemini or Claude inside `planes ollama local/<Full Plan Name>/` with one short `.md` file per phase (`01-...md`, `02-...md`, ...). See [`docs/MICRO_SPEC_TEMPLATE.md`](docs/MICRO_SPEC_TEMPLATE.md) for the exact format and a ready-to-copy prompt for cloud planners.
@@ -160,3 +170,8 @@ npm test
 ## License
 
 MIT
+
+## Follow & Contribute
+
+- Star, follow updates, report issues, or open pull requests: [github.com/AfroControl/Ollama-Local-Coder](https://github.com/AfroControl/Ollama-Local-Coder)
+- Companion MCP server: [github.com/AfroControl/ollama-local-mcp](https://github.com/AfroControl/ollama-local-mcp)
