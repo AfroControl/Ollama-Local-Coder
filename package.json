@@ -1,0 +1,26 @@
+{
+  "name": "ollama-local-coder",
+  "version": "0.1.0",
+  "description": "Zero-dependency local coding CLI orchestrator powered by ollama-local-mcp with 14B/7B role routing, deterministic path resolution, atomic SEARCH/REPLACE patching, and Git rollback safety.",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "bin": {
+    "local-coder": "./bin/local-coder.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/coder.test.mjs",
+    "start": "node bin/local-coder.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "ollama",
+    "mcp",
+    "local-llm",
+    "coding-agent",
+    "cli",
+    "qwen2.5-coder"
+  ]
+}
