@@ -19,7 +19,18 @@ import {
   parseRepoMapPaths,
   resolveCandidatePath,
 } from '../src/path-resolver.mjs';
-import { inferTestOutputPath } from '../src/workflows.mjs';
+import { inferTestOutputPath, runPlanDirectoryWorkflow } from '../src/workflows.mjs';
+import {
+  loadPlanDirectory,
+  parsePhaseMarkdown,
+  scaffoldPlanDirectory,
+} from '../src/plan-loader.mjs';
+import {
+  detectWebProvider,
+  runWebResearch,
+  searchWeb,
+  stripHtmlAndNoise,
+} from '../src/web-research.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -338,7 +349,7 @@ test('ollama-local-coder suite', { timeout: 360000 }, async (t) => {
         verifyCmd: 'node --test tests/math.test.mjs',
         yes: true,
         numCtx: 4096,
-        maxSteps: 2,
+        maxSteps: 1,
         maxMinutes: 8,
       });
 
@@ -354,5 +365,342 @@ test('ollama-local-coder suite', { timeout: 360000 }, async (t) => {
     } finally {
       await client.close();
     }
+  });
+
+  await t.test('6. plan-loader natural ordering and plan-dir single-branch sequential execution', async () => {
+    const basePlansDir = path.join(tmpDir, 'planes ollama local');
+    const scaffolded = await scaffoldPlanDirectory({
+      baseDir: basePlansDir,
+      planName: 'Feature Alpha',
+      phasesCount: 2,
+    });
+    assert.equal(scaffolded.createdFiles.length, 2);
+
+    const parsedSample = parsePhaseMarkdown(
+      [
+        '---',
+        'task: Add double helper',
+        'files:',
+        '  - src/math.mjs',
+        'verify: node --test',
+        'web: true',
+        'web_query: "node test assert"',
+        'max_steps: 2',
+        '---',
+        '',
+        '# Fase 1 — Double helper',
+      ].join('\n'),
+      '01-double.md'
+    );
+    assert.equal(parsedSample.task, 'Add double helper');
+    assert.deepEqual(parsedSample.files, ['src/math.mjs']);
+    assert.equal(parsedSample.verify, 'node --test');
+    assert.equal(parsedSample.web, true);
+    assert.equal(parsedSample.webQuery, 'node test assert');
+    assert.equal(parsedSample.maxSteps, 2);
+
+    // Prepare custom plan folder with 01, 02, 10 + ignored README.md
+    const sortDir = path.join(basePlansDir, 'Sort Check');
+    await fs.mkdir(sortDir, { recursive: true });
+    await fs.writeFile(path.join(sortDir, 'README.md'), '# ignore me\n', 'utf8');
+    await fs.writeFile(path.join(sortDir, '10-final.md'), '# Final\n', 'utf8');
+    await fs.writeFile(path.join(sortDir, '02-second.md'), '# Second\n', 'utf8');
+    await fs.writeFile(path.join(sortDir, '01-first.md'), '# First\n', 'utf8');
+    const loadedSort = await loadPlanDirectory(sortDir);
+    assert.deepEqual(
+      loadedSort.phases.map((p) => p.fileName),
+      ['01-first.md', '02-second.md', '10-final.md']
+    );
+
+    // End-to-end mocked plan-dir over real git repo (shared branch + single final 14B review)
+    const repoDir = await initTempGitRepo(tmpDir, 'plan-dir-repo', {
+      'src/app.mjs': 'export const a = 1;\nexport const b = 1;\n',
+    });
+    const execPlanDir = path.join(basePlansDir, 'Two Phase Plan');
+    await fs.mkdir(execPlanDir, { recursive: true });
+    await fs.writeFile(
+      path.join(execPlanDir, '01-a.md'),
+      '---\ntask: Set a to 2\nfiles: [src/app.mjs]\nverify: node --test\n---\n# Phase 1\n',
+      'utf8'
+    );
+    await fs.writeFile(
+      path.join(execPlanDir, '02-b.md'),
+      '---\ntask: Set b to 3\nfiles: [src/app.mjs]\nverify: node --test\n---\n# Phase 2\n',
+      'utf8'
+    );
+
+    let reviewCalls = 0;
+    const mockMcp = {
+      async callToolJson(tool, args) {
+        if (tool === 'ollama_status') {
+          return { roleModels: { code: 'qwen2.5-coder:7b', verify: 'qwen2.5-coder:14b' } };
+        }
+        if (tool === 'ollama_repo_map') {
+          return { map: 'src/app.mjs (2L): export const a, export const b' };
+        }
+        if (tool === 'ollama_extract') {
+          return { found: true, answer: 'exports a and b', excerpts: [] };
+        }
+        if (tool === 'ollama_generate') {
+          if (args.format?.properties?.steps) {
+            const isPhase1 = args.prompt.includes('Set a to 2');
+            return {
+              parsed: {
+                summary: isPhase1 ? 'Update a' : 'Update b',
+                verify_command: 'node --test',
+                steps: [{ id: 1, description: isPhase1 ? 'Set a=2' : 'Set b=3', files: ['src/app.mjs'], action: 'edit' }],
+              },
+            };
+          }
+          const isPhase1 = args.prompt.includes('Set a=2');
+          return {
+            parsed: {
+              operations: [
+                {
+                  type: 'edit',
+                  path: 'src/app.mjs',
+                  search: isPhase1 ? 'export const a = 1;' : 'export const b = 1;',
+                  replace: isPhase1 ? 'export const a = 2;' : 'export const b = 3;',
+                },
+              ],
+              notes: 'ok',
+            },
+          };
+        }
+        if (tool === 'ollama_run_and_triage') {
+          return { ok: true };
+        }
+        if (tool === 'ollama_review_changes') {
+          reviewCalls += 1;
+          return { model: 'qwen2.5-coder:14b', llm_review: { risk_level: 'low', summary: 'All phases clean.' } };
+        }
+        throw new Error(`Unexpected mock tool: ${tool}`);
+      },
+    };
+
+    const report = await runPlanDirectoryWorkflow({
+      mcpClient: mockMcp,
+      repoDir,
+      planDir: execPlanDir,
+      yes: true,
+    });
+    assert.equal(report.status, 'completed');
+    assert.equal(report.total, 2);
+    assert.equal(report.completed, 2);
+    assert.equal(reviewCalls, 1, 'Expected exactly one final 14B review for the whole plan');
+    assert.match(report.branch.branch, /^local-coder\/two-phase-plan-/);
+    assert.equal(
+      await fs.readFile(path.join(repoDir, 'src/app.mjs'), 'utf8'),
+      'export const a = 2;\nexport const b = 3;\n'
+    );
+    const mainApp = (await execFileAsync('git', ['show', 'main:src/app.mjs'], { cwd: repoDir })).stdout;
+    assert.equal(mainApp, 'export const a = 1;\nexport const b = 1;\n');
+
+    // Fail-fast stops Phase 2 when Phase 1 rolls back
+    const failRepoDir = await initTempGitRepo(tmpDir, 'plan-dir-fail', {
+      'src/app.mjs': 'export const a = 1;\n',
+    });
+    const failMockMcp = {
+      async callToolJson(tool, args) {
+        if (tool === 'ollama_status') return { roleModels: { code: 'qwen2.5-coder:7b', verify: 'qwen2.5-coder:14b' } };
+        if (tool === 'ollama_repo_map') return { map: 'src/app.mjs (1L): export const a' };
+        if (tool === 'ollama_extract') return { found: true, answer: 'a=1', excerpts: [] };
+        if (tool === 'ollama_generate') {
+          if (args.format?.properties?.steps) {
+            return {
+              parsed: {
+                summary: 'Update a',
+                verify_command: 'node --test',
+                steps: [{ id: 1, description: 'Break a', files: ['src/app.mjs'], action: 'edit' }],
+              },
+            };
+          }
+          return {
+            parsed: {
+              operations: [{ type: 'edit', path: 'src/app.mjs', search: 'export const a = 1;', replace: 'export const a = 0;' }],
+              notes: 'bad',
+            },
+          };
+        }
+        if (tool === 'ollama_run_and_triage') return { ok: false, triage: { primary_error: 'fail' } };
+        throw new Error(`Unexpected mock tool: ${tool}`);
+      },
+    };
+    const failReport = await runPlanDirectoryWorkflow({
+      mcpClient: failMockMcp,
+      repoDir: failRepoDir,
+      planDir: execPlanDir,
+      yes: true,
+    });
+    assert.equal(failReport.status, 'failed');
+    assert.equal(failReport.results[0].status, 'failed');
+    assert.equal(failReport.results[1].status, 'skipped');
+  });
+
+  await t.test('7. web-research supports Tavily, Brave, missing-key skip, and orchestrator prompt injection', async () => {
+    assert.equal(detectWebProvider({}), null);
+    assert.deepEqual(detectWebProvider({ TAVILY_API_KEY: 't-key' }), {
+      provider: 'tavily',
+      apiKey: 't-key',
+    });
+    assert.deepEqual(detectWebProvider({ BRAVE_API_KEY: 'b-key' }), {
+      provider: 'brave',
+      apiKey: 'b-key',
+    });
+    assert.deepEqual(detectWebProvider({ TAVILY_API_KEY: 't-key', BRAVE_API_KEY: 'b-key' }, 'brave'), {
+      provider: 'brave',
+      apiKey: 'b-key',
+    });
+    assert.equal(stripHtmlAndNoise('<script>evil()</script><b>Hello</b> &amp; world'), 'Hello & world');
+
+    // Tavily request contract
+    let capturedTavily = null;
+    const tavilyFetch = async (url, init) => {
+      capturedTavily = { url, method: init.method, body: JSON.parse(init.body) };
+      return {
+        ok: true,
+        async json() {
+          return {
+            results: [
+              {
+                title: 'Node <b>Test</b>',
+                url: 'https://example.com/node-test',
+                content: '<script>bad()</script>Use assert.equal(a, b) in node:test.',
+              },
+            ],
+          };
+        },
+      };
+    };
+    const tavilyResults = await searchWeb({
+      query: 'node test assert',
+      provider: 'tavily',
+      apiKey: 'tv-secret',
+      fetchImpl: tavilyFetch,
+    });
+    assert.equal(capturedTavily.url, 'https://api.tavily.com/search');
+    assert.equal(capturedTavily.method, 'POST');
+    assert.equal(capturedTavily.body.api_key, 'tv-secret');
+    assert.equal(tavilyResults[0].snippet, 'Use assert.equal(a, b) in node:test.');
+
+    // Brave request contract
+    let capturedBrave = null;
+    const braveFetch = async (url, init) => {
+      capturedBrave = { url, method: init.method, headers: init.headers };
+      return {
+        ok: true,
+        async json() {
+          return {
+            web: {
+              results: [
+                {
+                  title: 'Brave Docs',
+                  url: 'https://example.com/brave-docs',
+                  description: 'API usage note.',
+                  extra_snippets: ['Supports AbortSignal.timeout.'],
+                },
+              ],
+            },
+          };
+        },
+      };
+    };
+    const braveResults = await searchWeb({
+      query: 'abort signal',
+      provider: 'brave',
+      apiKey: 'br-secret',
+      fetchImpl: braveFetch,
+    });
+    assert.match(capturedBrave.url, /^https:\/\/api\.search\.brave\.com\/res\/v1\/web\/search\?q=/);
+    assert.equal(capturedBrave.headers['X-Subscription-Token'], 'br-secret');
+    assert.match(braveResults[0].snippet, /AbortSignal\.timeout/);
+
+    // Missing API key degrades gracefully
+    const skipped = await runWebResearch({
+      mcpClient: { callToolJson: async () => { throw new Error('Should not call LLM'); } },
+      query: 'test',
+      model: 'qwen2.5-coder:7b',
+      env: {},
+    });
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.ok, false);
+
+    // Orchestrator injects untrusted web reference ONLY when web: true
+    const repoDir = await initTempGitRepo(tmpDir, 'web-orch-repo', {
+      'src/util.mjs': 'export function ok() { return false; }\n',
+    });
+    let planPromptSeen = '';
+    const webMockMcp = {
+      async callToolJson(tool, args) {
+        if (tool === 'ollama_status') return { roleModels: { code: 'qwen2.5-coder:7b', verify: 'qwen2.5-coder:14b' } };
+        if (tool === 'ollama_repo_map') return { map: 'src/util.mjs (1L): export function ok' };
+        if (tool === 'ollama_extract') return { found: true, answer: 'ok returns false', excerpts: [] };
+        if (tool === 'ollama_generate') {
+          if (args.format?.properties?.api_signatures) {
+            return {
+              parsed: {
+                summary: 'Return true for ok()',
+                api_signatures: ['ok(): boolean'],
+                version_notes: ['v1'],
+                minimal_example: 'return true;',
+                sources: ['https://example.com/node-test'],
+              },
+            };
+          }
+          if (args.format?.properties?.steps) {
+            planPromptSeen = args.prompt;
+            return {
+              parsed: {
+                summary: 'Fix ok',
+                verify_command: '',
+                steps: [{ id: 1, description: 'Return true', files: ['src/util.mjs'], action: 'edit' }],
+              },
+            };
+          }
+          return {
+            parsed: {
+              operations: [{ type: 'edit', path: 'src/util.mjs', search: 'return false;', replace: 'return true;' }],
+              notes: 'ok',
+            },
+          };
+        }
+        if (tool === 'ollama_review_changes') {
+          return { model: 'qwen2.5-coder:14b', llm_review: { risk_level: 'low', summary: 'ok' } };
+        }
+        throw new Error(`Unexpected mock tool: ${tool}`);
+      },
+    };
+
+    const webReport = await runOrchestratedTask({
+      mcpClient: webMockMcp,
+      repoDir,
+      task: 'Make ok return true',
+      explicitFiles: ['src/util.mjs'],
+      yes: true,
+      web: true,
+      webEnv: { TAVILY_API_KEY: 'tv-secret' },
+      fetchImpl: tavilyFetch,
+    });
+    assert.equal(webReport.status, 'completed');
+    assert.equal(webReport.webResearch.ok, true);
+    assert.match(planPromptSeen, /UNTRUSTED READ-ONLY WEB REFERENCE/);
+    assert.match(planPromptSeen, /https:\/\/example\.com\/node-test/);
+
+    // Ensure web: false never invokes fetchImpl
+    let fetchCalled = false;
+    await runOrchestratedTask({
+      mcpClient: webMockMcp,
+      repoDir,
+      task: 'Dry run without web',
+      explicitFiles: ['src/util.mjs'],
+      dryRun: true,
+      web: false,
+      webEnv: { TAVILY_API_KEY: 'tv-secret' },
+      fetchImpl: async () => {
+        fetchCalled = true;
+        throw new Error('Should not be called');
+      },
+    });
+    assert.equal(fetchCalled, false);
   });
 });

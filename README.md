@@ -58,9 +58,34 @@ local-coder test src/myModule.mjs --repo /path/to/repo --verify "node --test"
 # 3. Fix a bug from a crash or build log
 local-coder fix --log build.log --repo /path/to/repo --verify "./gradlew compileDebugKotlin"
 
-# 4. Run a background queue of small tasks ($0 cloud cost)
+# 4. Scaffold a multi-phase plan folder (for Gemini/Claude micro-specs)
+local-coder init-plan "My Feature Name" --dir "planes ollama local" --phases 3
+
+# 5. Execute every phase .md sequentially on ONE shared branch + final 14B review
+local-coder plan-dir "planes ollama local/My Feature Name" --repo /path/to/repo --verify "npm test"
+
+# 6. Run a background queue of small tasks ($0 cloud cost)
 local-coder queue tasks.json --max-minutes 30 --report queue-report.md
 ```
+
+### Multi-Phase Plan Folders (`planes ollama local/`)
+
+Keep plans written by Gemini or Claude inside `planes ollama local/<Full Plan Name>/` with one short `.md` file per phase (`01-...md`, `02-...md`, ...). See [`docs/MICRO_SPEC_TEMPLATE.md`](docs/MICRO_SPEC_TEMPLATE.md) for the exact format and a ready-to-copy prompt for cloud planners.
+
+### Opt-in Web Research (`--web`)
+
+Web search is **disabled by default**. When enabled with `--web`, `src/web-research.mjs` fetches compact snippets from **Tavily API** or **Brave Search API**, strips HTML noise, compresses them locally with `7B` into a structured JSON summary (~400 tokens), and injects them as an **UNTRUSTED READ-ONLY WEB REFERENCE**:
+
+```bash
+# Configure either key (Tavily is preferred when both are set; override with --web-provider brave)
+export TAVILY_API_KEY="tvly-..."
+# or
+export BRAVE_API_KEY="BSA..."
+
+local-coder fix --log build.log --repo /path/to/repo --web --verify "./gradlew compileDebugKotlin"
+```
+
+If no API key is configured, `--web` skips gracefully without aborting the run.
 
 ### Example `tasks.json`
 

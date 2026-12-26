@@ -3,6 +3,7 @@ import path from 'node:path';
 import { checkpoint, getDiffStat, prepareWorkBranch, rollbackStep } from './git-guard.mjs';
 import { applyPatchBatch, assertSafeRepoPath } from './patch-engine.mjs';
 import { discoverRelevantFiles, resolveCandidatePath } from './path-resolver.mjs';
+import { runWebResearch } from './web-research.mjs';
 
 const PLAN_SCHEMA = {
   type: 'object',
@@ -202,17 +203,25 @@ export async function runOrchestratedTask(options) {
     verifyModel: verifyModelOverride,
     confirmPlan = null,
     onEvent = () => {},
+    web = false,
+    webQuery = '',
+    webProvider = '',
+    fetchImpl = undefined,
+    webEnv = process.env,
+    reuseBranchInfo = null,
+    skipFinalReview = false,
   } = options;
 
   const startedAt = Date.now();
   const repoDir = path.resolve(rawRepoDir);
   const deadlineMs = startedAt + Math.max(1, maxMinutes) * 60_000;
   const stepResults = [];
-  let branchInfo = null;
+  let branchInfo = reuseBranchInfo || null;
   let plan = null;
   let review = null;
   let diffStat = '';
   let blockedReason = null;
+  let webResearch = null;
 
   const emit = (stage, detail = {}) => {
     onEvent({ stage, elapsedMs: Date.now() - startedAt, ...detail });
@@ -238,6 +247,41 @@ export async function runOrchestratedTask(options) {
     knownCount: discovery.knownPaths.length,
     unresolvedHints: discovery.unresolvedHints,
   });
+
+  // Optional Stage 1.5: Bounded read-only web research (Tavily / Brave)
+  if (web) {
+    const query = String(webQuery || task || '').trim();
+    emit('web_research_start', { model: codeModel, query });
+    try {
+      webResearch = await runWebResearch({
+        mcpClient,
+        query,
+        model: codeModel,
+        numCtx,
+        provider: webProvider,
+        env: webEnv,
+        ...(fetchImpl ? { fetchImpl } : {}),
+      });
+      emit('web_research_done', {
+        ok: Boolean(webResearch.ok),
+        provider: webResearch.provider || null,
+        skipped: Boolean(webResearch.skipped),
+        sources: webResearch.sources || [],
+        reason: webResearch.reason || null,
+      });
+    } catch (err) {
+      webResearch = {
+        enabled: true,
+        ok: false,
+        skipped: false,
+        reason: err.message,
+        query,
+        summaryText: '',
+        sources: [],
+      };
+      emit('web_research_warning', { error: err.message });
+    }
+  }
 
   // Stage 2: Extract (7B)
   let extractedSummary = '';
@@ -285,6 +329,7 @@ export async function runOrchestratedTask(options) {
       ? `Known repository paths (sample):\n${discovery.knownPaths.slice(0, 80).join('\n')}`
       : '',
     extractedSummary ? `Extracted context:\n${extractedSummary.slice(0, 4000)}` : '',
+    webResearch?.ok && webResearch.summaryText ? webResearch.summaryText : '',
     'Rules: Use ONLY exact relative paths from the repository for existing files. Prefer minimal edits (1-3 files). Do not invent nonexistent paths unless action is "create".',
   ]
     .filter(Boolean)
@@ -330,6 +375,7 @@ export async function runOrchestratedTask(options) {
       review: null,
       diffStat: '',
       blockedReason: 'Planner returned zero valid target files.',
+      webResearch,
       models: { code: codeModel, verify: verifyModel },
       durationMs: Date.now() - startedAt,
     };
@@ -360,19 +406,24 @@ export async function runOrchestratedTask(options) {
         review: null,
         diffStat: '',
         blockedReason: 'Cancelled by user before execution.',
+        webResearch,
         models: { code: codeModel, verify: verifyModel },
         durationMs: Date.now() - startedAt,
       };
     }
   }
 
-  // Stage 4: GitGuard branch creation
-  branchInfo = await prepareWorkBranch({
-    repoDir,
-    slug: task,
-    allowDirty,
-    dryRun,
-  });
+  // Stage 4: GitGuard branch creation (or reuse shared plan-dir branch)
+  if (reuseBranchInfo) {
+    branchInfo = reuseBranchInfo;
+  } else {
+    branchInfo = await prepareWorkBranch({
+      repoDir,
+      slug: task,
+      allowDirty,
+      dryRun,
+    });
+  }
   emit('branch_ready', branchInfo);
 
   // Stage 5: Implement & Verify loop (7B x2 -> 14B x1 -> rollback)
@@ -420,6 +471,7 @@ export async function runOrchestratedTask(options) {
         `Overall task:\n${task}`,
         `Step goal:\n${step.description}`,
         specText ? `Spec excerpt:\n${specText.slice(0, 3000)}` : '',
+        webResearch?.ok && webResearch.summaryText ? webResearch.summaryText : '',
         feedback ? `Previous attempt failed — fix this exact error:\n${feedback.slice(0, 3000)}` : '',
         `Current file contents (line numbers are for reference only — do NOT include line numbers in search/replace/content):\n\n${fileContext}`,
         [
@@ -586,7 +638,7 @@ export async function runOrchestratedTask(options) {
   }
 
   // Stage 6: Final Review (14B)
-  if (!dryRun && committedSteps > 0) {
+  if (!dryRun && !skipFinalReview && committedSteps > 0) {
     emit('review_start', { model: verifyModel });
     try {
       review = await mcpClient.callToolJson(
@@ -607,7 +659,7 @@ export async function runOrchestratedTask(options) {
     }
   }
 
-  if (!dryRun && branchInfo?.baseSha) {
+  if (!dryRun && !skipFinalReview && branchInfo?.baseSha) {
     diffStat = await getDiffStat(repoDir, branchInfo.baseSha);
   }
 
@@ -633,6 +685,7 @@ export async function runOrchestratedTask(options) {
     review,
     diffStat,
     blockedReason,
+    webResearch,
     models: { code: codeModel, verify: verifyModel },
     durationMs: Date.now() - startedAt,
   };

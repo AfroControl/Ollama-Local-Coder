@@ -4,9 +4,11 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { OllamaMcpClient } from '../src/mcp-client.mjs';
+import { scaffoldPlanDirectory } from '../src/plan-loader.mjs';
 import { formatTerminalReport, writeReportIfRequested } from '../src/reporter.mjs';
 import {
   runFixWorkflow,
+  runPlanDirectoryWorkflow,
   runQueueWorkflow,
   runSpecWorkflow,
   runTestWorkflow,
@@ -30,6 +32,8 @@ Zero-dependency local coding CLI orchestrator over ollama-local-mcp (14B -> 7B).
 
 Usage:
   local-coder run "<task>" --repo <path> [options]
+  local-coder plan-dir "<plan-folder>" --repo <path> [options]
+  local-coder init-plan "<Plan Name>" [--dir "planes ollama local"] [--phases <n>]
   local-coder test <source-file> --repo <path> [options]
   local-coder fix --log <crash.log> --repo <path> [options]
   local-coder queue <tasks.json> [options]
@@ -41,6 +45,12 @@ Options:
   --output <path>       Custom output test file path for "test"
   --log <file.log>      Crash or build log file for "fix"
   --verify "<cmd>"      Verification command (e.g. "node --test" or "./gradlew test")
+  --web                 Enable opt-in web research (Tavily or Brave Search API)
+  --web-query "<q>"     Custom query for --web
+  --web-provider <p>    Web provider: auto | tavily | brave
+  --continue-on-error   Continue remaining phases in "plan-dir" after a failure
+  --dir <path>          Base folder for "init-plan" (default: "planes ollama local")
+  --phases <n>          Number of starter phase .md files for "init-plan" (default: 3)
   --dry-run             Preview plan/patches without touching git or disk
   --yes, -y             Skip interactive plan confirmation [y/N]
   --allow-dirty         Allow running on a repo with uncommitted changes
@@ -94,6 +104,24 @@ function parseCliArgs(argv) {
         break;
       case '--verify':
         flags.verify = next();
+        break;
+      case '--web':
+        flags.web = true;
+        break;
+      case '--web-query':
+        flags.webQuery = next();
+        break;
+      case '--web-provider':
+        flags.webProvider = next();
+        break;
+      case '--continue-on-error':
+        flags.continueOnError = true;
+        break;
+      case '--dir':
+        flags.dir = next();
+        break;
+      case '--phases':
+        flags.phases = Number.parseInt(next(), 10);
         break;
       case '--dry-run':
         flags.dryRun = true;
@@ -177,6 +205,26 @@ async function main() {
     return;
   }
 
+  if (command === 'init-plan') {
+    const planName = args.join(' ').trim();
+    if (!planName) {
+      throw new Error('Missing plan name. Usage: local-coder init-plan "<Plan Name>" [--dir "planes ollama local"] [--phases 3]');
+    }
+    const created = await scaffoldPlanDirectory({
+      baseDir: flags.dir || 'planes ollama local',
+      planName,
+      phasesCount: Number.isInteger(flags.phases) ? flags.phases : 3,
+    });
+    if (flags.json) {
+      console.log(JSON.stringify(created, null, 2));
+    } else {
+      console.log(`Initialized plan folder: ${created.planDir}`);
+      for (const f of created.createdFiles) console.log(`  + created: ${f}`);
+      for (const f of created.skippedFiles) console.log(`  = exists:  ${f}`);
+    }
+    return;
+  }
+
   const repoDir = path.resolve(flags.repo || process.cwd());
   const allowedRoots = [repoDir];
   if (flags.log) allowedRoots.push(path.dirname(path.resolve(flags.log)));
@@ -211,6 +259,31 @@ async function main() {
         maxSteps: Number.isInteger(flags.maxSteps) ? flags.maxSteps : 5,
         maxMinutes: Number.isInteger(flags.maxMinutes) ? flags.maxMinutes : 15,
         numCtx: Number.isInteger(flags.numCtx) ? flags.numCtx : 8192,
+        web: Boolean(flags.web),
+        webQuery: flags.webQuery || '',
+        webProvider: flags.webProvider || '',
+        confirmPlan: promptConfirmPlan,
+        onEvent,
+      });
+    } else if (command === 'plan-dir') {
+      const planDir = args.join(' ').trim();
+      if (!planDir) {
+        throw new Error('Missing plan folder path. Usage: local-coder plan-dir "planes ollama local/<Plan>" --repo <path>');
+      }
+      report = await runPlanDirectoryWorkflow({
+        mcpClient: client,
+        repoDir,
+        planDir,
+        verifyCmd: flags.verify || '',
+        dryRun: Boolean(flags.dryRun),
+        allowDirty: Boolean(flags.allowDirty),
+        yes: Boolean(flags.yes),
+        continueOnError: Boolean(flags.continueOnError),
+        maxSteps: Number.isInteger(flags.maxSteps) ? flags.maxSteps : 5,
+        maxMinutes: Number.isInteger(flags.maxMinutes) ? flags.maxMinutes : 30,
+        numCtx: Number.isInteger(flags.numCtx) ? flags.numCtx : 8192,
+        web: Boolean(flags.web),
+        webProvider: flags.webProvider || '',
         confirmPlan: promptConfirmPlan,
         onEvent,
       });
@@ -243,6 +316,9 @@ async function main() {
         maxSteps: Number.isInteger(flags.maxSteps) ? flags.maxSteps : 5,
         maxMinutes: Number.isInteger(flags.maxMinutes) ? flags.maxMinutes : 15,
         numCtx: Number.isInteger(flags.numCtx) ? flags.numCtx : 8192,
+        web: Boolean(flags.web),
+        webQuery: flags.webQuery || '',
+        webProvider: flags.webProvider || '',
         confirmPlan: promptConfirmPlan,
         onEvent,
       });
@@ -256,6 +332,8 @@ async function main() {
         dryRun: Boolean(flags.dryRun),
         allowDirty: Boolean(flags.allowDirty),
         numCtx: Number.isInteger(flags.numCtx) ? flags.numCtx : 8192,
+        web: Boolean(flags.web),
+        webProvider: flags.webProvider || '',
         onEvent,
       });
     } else {
@@ -269,7 +347,10 @@ async function main() {
       console.log('\n' + formatTerminalReport(report));
     }
 
-    if (report.status === 'failed' || (report.mode === 'queue' && report.failed > 0)) {
+    if (
+      report.status === 'failed' ||
+      ((report.mode === 'queue' || report.mode === 'plan-dir') && report.failed > 0)
+    ) {
       process.exitCode = 1;
     }
   } finally {
