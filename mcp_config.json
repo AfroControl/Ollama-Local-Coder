@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "coder": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/mcp-app.mjs"
+      ],
+      "env": {
+        "OLLAMA_HOST": "http://localhost:11434"
+      }
+    }
+  }
+}

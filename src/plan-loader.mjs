@@ -236,3 +236,106 @@ export async function scaffoldPlanDirectory({
     skippedFiles,
   };
 }
+
+function slugifyPhase(text, fallback) {
+  const s = String(text || fallback || 'fase')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '');
+  return s || fallback;
+}
+
+/**
+ * Export N structured phase .md files into `<baseDir>/<planName>/` cleanly.
+ * Intended for Gemini/Claude handoff via coder_export_plan_folder.
+ */
+export async function exportPlanFolder({
+  baseDir = 'planes ollama local',
+  planName,
+  phases,
+  overwrite = false,
+}) {
+  const cleanName = String(planName || '').trim();
+  if (!cleanName || cleanName.includes('/') || cleanName.includes('\\') || cleanName === '..' || cleanName === '.') {
+    throw new Error(`Invalid plan name: "${planName}"`);
+  }
+  if (!Array.isArray(phases) || phases.length === 0) {
+    throw new Error('Plan export requires a non-empty array of phases.');
+  }
+
+  const resolvedBase = path.resolve(baseDir);
+  const planDir = path.resolve(resolvedBase, cleanName);
+  if (!planDir.startsWith(resolvedBase + path.sep)) {
+    throw new Error(`Unsafe plan directory path for "${planName}".`);
+  }
+  await fs.mkdir(planDir, { recursive: true });
+
+  const createdFiles = [];
+  const skippedFiles = [];
+  const padWidth = Math.max(2, String(phases.length).length);
+
+  for (let i = 0; i < phases.length; i += 1) {
+    const phase = phases[i] || {};
+    const num = String(i + 1).padStart(padWidth, '0');
+    const slug = slugifyPhase(phase.slug || phase.title || phase.task, `fase-${i + 1}`);
+    const fileName = `${num}-${slug}.md`;
+    const filePath = path.join(planDir, fileName);
+
+    let exists = false;
+    try {
+      await fs.access(filePath);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    if (exists && !overwrite) {
+      skippedFiles.push(filePath);
+      continue;
+    }
+
+    const files = Array.isArray(phase.files)
+      ? phase.files.map((f) => String(f || '').trim()).filter(Boolean)
+      : [];
+    const frontmatterLines = [
+      '---',
+      `task: ${JSON.stringify(String(phase.task || phase.title || `Phase ${i + 1}`).trim())}`,
+      files.length > 0 ? 'files:' : 'files: []',
+      ...files.map((f) => `  - ${JSON.stringify(f)}`),
+      `verify: ${JSON.stringify(String(phase.verify || '').trim())}`,
+      `web: ${phase.web ? 'true' : 'false'}`,
+      `web_query: ${JSON.stringify(String(phase.web_query || phase.webQuery || '').trim())}`,
+      `max_steps: ${Number.isInteger(phase.max_steps) ? Math.max(1, Math.min(10, phase.max_steps)) : 4}`,
+      '---',
+      '',
+    ];
+    const body = String(phase.body || '').trim()
+      ? String(phase.body).trim()
+      : [
+          `# ${phase.title || `Fase ${i + 1}`}`,
+          '',
+          '## 1. Objetivo único',
+          String(phase.task || '').trim() || `Implementar fase ${i + 1}.`,
+          '',
+          '## 2. Archivos exactos',
+          ...(files.length > 0 ? files.map((f) => `- \`${f}\``) : ['- *(por resolver)*']),
+          '',
+          '## 5. Verificación',
+          `- Comando: \`${phase.verify || '(sin definir)'}\``,
+        ].join('\n');
+
+    await fs.writeFile(filePath, `${frontmatterLines.join('\n')}${body}\n`, 'utf8');
+    createdFiles.push(filePath);
+  }
+
+  return {
+    baseDir: resolvedBase,
+    planDir,
+    planName: cleanName,
+    createdFiles,
+    skippedFiles,
+  };
+}

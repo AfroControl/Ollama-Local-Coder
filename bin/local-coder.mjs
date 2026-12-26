@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -6,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { OllamaMcpClient } from '../src/mcp-client.mjs';
 import { scaffoldPlanDirectory } from '../src/plan-loader.mjs';
 import { formatTerminalReport, writeReportIfRequested } from '../src/reporter.mjs';
+import { startUiServer } from '../src/ui-server.mjs';
 import {
   runFixWorkflow,
   runPlanDirectoryWorkflow,
@@ -31,6 +33,7 @@ function printHelp() {
 Zero-dependency local coding CLI orchestrator over ollama-local-mcp (14B -> 7B).
 
 Usage:
+  local-coder ui [--repo <path>] [--port 4317] [--no-open]
   local-coder run "<task>" --repo <path> [options]
   local-coder plan-dir "<plan-folder>" --repo <path> [options]
   local-coder init-plan "<Plan Name>" [--dir "planes ollama local"] [--phases <n>]
@@ -45,6 +48,10 @@ Options:
   --output <path>       Custom output test file path for "test"
   --log <file.log>      Crash or build log file for "fix"
   --verify "<cmd>"      Verification command (e.g. "node --test" or "./gradlew test")
+  --from-phase <n|id>   Start "plan-dir" from phase number or id/filename
+  --phase <id>          Run only specific phase id/filename in "plan-dir" (repeatable)
+  --port <n>            Port for "ui" server (default: 4317)
+  --no-open             Do not automatically open browser in "ui" mode
   --web                 Enable opt-in web research (Tavily or Brave Search API)
   --web-query "<q>"     Custom query for --web
   --web-provider <p>    Web provider: auto | tavily | brave
@@ -68,7 +75,7 @@ Options:
 
 function parseCliArgs(argv) {
   const positionals = [];
-  const flags = { files: [] };
+  const flags = { files: [], phasesList: [] };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -104,6 +111,18 @@ function parseCliArgs(argv) {
         break;
       case '--verify':
         flags.verify = next();
+        break;
+      case '--from-phase':
+        flags.fromPhase = next();
+        break;
+      case '--phase':
+        flags.phasesList.push(next());
+        break;
+      case '--port':
+        flags.port = Number.parseInt(next(), 10);
+        break;
+      case '--no-open':
+        flags.noOpen = true;
         break;
       case '--web':
         flags.web = true;
@@ -205,6 +224,35 @@ async function main() {
     return;
   }
 
+  if (command === 'ui') {
+    const repoDir = path.resolve(flags.repo || process.cwd());
+    const ui = await startUiServer({
+      port: Number.isInteger(flags.port) ? flags.port : 4317,
+      defaultRepoDir: repoDir,
+      mcpServerPath: flags.mcpServer,
+    });
+    console.log(`Local Coder UI running at ${ui.url}`);
+    console.log(`Sessions directory: ${ui.sessionStore.dataDir}`);
+    if (!flags.noOpen) {
+      const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
+      const openerArgs = process.platform === 'win32' ? ['/c', 'start', '', ui.url] : [ui.url];
+      try {
+        const child = spawn(opener, openerArgs, { detached: true, stdio: 'ignore' });
+        child.unref();
+      } catch {
+        // User can open URL manually
+      }
+    }
+    const onStop = async () => {
+      await ui.close();
+      process.exit(0);
+    };
+    process.on('SIGINT', onStop);
+    process.on('SIGTERM', onStop);
+    await new Promise(() => {});
+    return;
+  }
+
   if (command === 'init-plan') {
     const planName = args.join(' ').trim();
     if (!planName) {
@@ -279,6 +327,8 @@ async function main() {
         allowDirty: Boolean(flags.allowDirty),
         yes: Boolean(flags.yes),
         continueOnError: Boolean(flags.continueOnError),
+        startFromPhase: flags.fromPhase || null,
+        selectedPhases: flags.phasesList.length > 0 ? flags.phasesList : null,
         maxSteps: Number.isInteger(flags.maxSteps) ? flags.maxSteps : 5,
         maxMinutes: Number.isInteger(flags.maxMinutes) ? flags.maxMinutes : 30,
         numCtx: Number.isInteger(flags.numCtx) ? flags.numCtx : 8192,

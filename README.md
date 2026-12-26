@@ -62,11 +62,35 @@ local-coder fix --log build.log --repo /path/to/repo --verify "./gradlew compile
 local-coder init-plan "My Feature Name" --dir "planes ollama local" --phases 3
 
 # 5. Execute every phase .md sequentially on ONE shared branch + final 14B review
-local-coder plan-dir "planes ollama local/My Feature Name" --repo /path/to/repo --verify "npm test"
+local-coder plan-dir "planes ollama local/My Feature Name" --repo /path/to/repo --verify "npm test" [--from-phase 2] [--phase 02-fase-2]
 
-# 6. Run a background queue of small tasks ($0 cloud cost)
+# 6. Open the shared local UI (same dist/app.html & session history as Antigravity MCP App)
+local-coder ui --repo /path/to/repo --port 4317
+
+# 7. Run a background queue of small tasks ($0 cloud cost)
 local-coder queue tasks.json --max-minutes 30 --report queue-report.md
 ```
+
+### Antigravity MCP App & Plugin (`SEP-1865`)
+
+This repository is also a full **Antigravity Plugin** with a built-in **MCP App** (`ui://ollama-local-coder/app.html`) providing:
+
+- Full-page sidebar tab (`Local Coder`) and side pane (`aux_pane`, without floating composer overlap)
+- Persistent local dialogue sheets saved under `~/.local/share/ollama-local-coder/sessions/` (shared with `local-coder ui`)
+- Async background jobs (`app_start_job` / `app_poll_job`) that survive closing/reloading the view
+- Interactive plan approval cards (**Approve & branch** / **Cancel**) and diff viewer
+- Handoff tool `coder_export_plan_folder` for Gemini/Claude to export **N-phase** plans straight into `planes ollama local/`
+- Zero cloud tokens for UI interactions (`visibility: ["app"]`)
+
+Build and install locally as an Antigravity plugin:
+
+```bash
+npm install
+npm run build:ui
+npm run install:plugin
+```
+
+For Android Studio External Tools sharing the same history, see [`docs/ANDROID_STUDIO.md`](docs/ANDROID_STUDIO.md).
 
 ### Multi-Phase Plan Folders (`planes ollama local/`)
 

@@ -535,6 +535,25 @@ test('ollama-local-coder suite', { timeout: 360000 }, async (t) => {
     assert.equal(failReport.status, 'failed');
     assert.equal(failReport.results[0].status, 'failed');
     assert.equal(failReport.results[1].status, 'skipped');
+
+    // Resume from phase 2 (startFromPhase) runs ONLY phase 2
+    const resumeRepoDir = await initTempGitRepo(tmpDir, 'plan-dir-resume', {
+      'src/app.mjs': 'export const a = 2;\nexport const b = 1;\n',
+    });
+    const resumeReport = await runPlanDirectoryWorkflow({
+      mcpClient: mockMcp,
+      repoDir: resumeRepoDir,
+      planDir: execPlanDir,
+      startFromPhase: 2,
+      yes: true,
+    });
+    assert.equal(resumeReport.status, 'completed');
+    assert.equal(resumeReport.total, 1);
+    assert.equal(resumeReport.results[0].fileName, '02-b.md');
+    assert.equal(
+      await fs.readFile(path.join(resumeRepoDir, 'src/app.mjs'), 'utf8'),
+      'export const a = 2;\nexport const b = 3;\n'
+    );
   });
 
   await t.test('7. web-research supports Tavily, Brave, missing-key skip, and orchestrator prompt injection', async () => {

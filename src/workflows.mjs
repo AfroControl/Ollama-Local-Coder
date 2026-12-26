@@ -36,6 +36,39 @@ export async function runSpecWorkflow(options) {
   return runOrchestratedTask({ ...options, specText });
 }
 
+function filterPhasesForExecution(allPhases, startFromPhase, selectedPhases) {
+  let phases = [...allPhases];
+  if (Array.isArray(selectedPhases) && selectedPhases.length > 0) {
+    const wanted = new Set(
+      selectedPhases.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+    );
+    phases = phases.filter(
+      (p) =>
+        wanted.has(p.id.toLowerCase()) ||
+        wanted.has(p.fileName.toLowerCase()) ||
+        wanted.has(String(allPhases.indexOf(p) + 1))
+    );
+  }
+  if (startFromPhase !== null && startFromPhase !== undefined && String(startFromPhase).trim() !== '') {
+    const raw = String(startFromPhase).trim();
+    const num = Number.parseInt(raw, 10);
+    if (Number.isInteger(num) && String(num) === raw && num >= 1) {
+      phases = phases.filter((p) => allPhases.indexOf(p) + 1 >= num);
+    } else {
+      const target = raw.toLowerCase();
+      const idx = allPhases.findIndex(
+        (p) => p.id.toLowerCase() === target || p.fileName.toLowerCase() === target
+      );
+      if (idx === -1) {
+        throw new Error(`Phase not found for --from-phase "${startFromPhase}".`);
+      }
+      const allowedSet = new Set(allPhases.slice(idx).map((p) => p.id));
+      phases = phases.filter((p) => allowedSet.has(p.id));
+    }
+  }
+  return phases;
+}
+
 export async function runTestWorkflow(options) {
   const {
     mcpClient,
@@ -258,22 +291,33 @@ export async function runPlanDirectoryWorkflow(options) {
     webEnv = process.env,
     confirmPlan = null,
     onEvent = () => {},
+    abortSignal = null,
+    startFromPhase = null,
+    selectedPhases = null,
   } = options;
 
   const startedAt = Date.now();
   const repoDir = path.resolve(rawRepoDir);
   const deadlineMs = startedAt + Math.max(1, maxMinutes) * 60_000;
   const loaded = await loadPlanDirectory(planDir);
+  const phasesToRun = filterPhasesForExecution(loaded.phases, startFromPhase, selectedPhases);
+  if (phasesToRun.length === 0) {
+    throw new Error('No phases matched the selected filter (startFromPhase / selectedPhases).');
+  }
   const emit = (stage, detail = {}) =>
     onEvent({ stage, planName: loaded.planName, elapsedMs: Date.now() - startedAt, ...detail });
 
-  emit('plan_dir_loaded', { totalPhases: loaded.phases.length, planDir: loaded.planDir });
+  emit('plan_dir_loaded', {
+    totalPhases: loaded.phases.length,
+    selectedCount: phasesToRun.length,
+    planDir: loaded.planDir,
+  });
 
   if (!yes && !dryRun && typeof confirmPlan === 'function') {
     const syntheticPlan = {
-      summary: `${loaded.planName} (${loaded.phases.length} phase(s))`,
+      summary: `${loaded.planName} (${phasesToRun.length}/${loaded.phases.length} phase(s))`,
       verify_command: verifyCmd,
-      steps: loaded.phases.map((p, idx) => ({
+      steps: phasesToRun.map((p, idx) => ({
         id: idx + 1,
         action: 'phase',
         description: `${p.fileName}: ${p.task}`,
@@ -289,10 +333,10 @@ export async function runPlanDirectoryWorkflow(options) {
         planName: loaded.planName,
         planDir: loaded.planDir,
         branch: null,
-        total: loaded.phases.length,
+        total: phasesToRun.length,
         completed: 0,
         failed: 0,
-        skipped: loaded.phases.length,
+        skipped: phasesToRun.length,
         results: [],
         review: null,
         diffStat: '',
@@ -314,7 +358,18 @@ export async function runPlanDirectoryWorkflow(options) {
   let stopAfterFailure = false;
   let committedAny = false;
 
-  for (const phase of loaded.phases) {
+  for (const phase of phasesToRun) {
+    if (abortSignal?.aborted) {
+      results.push({
+        id: phase.id,
+        fileName: phase.fileName,
+        mode: 'run',
+        status: 'skipped',
+        blockedReason: 'Cancelled by user.',
+        durationMs: 0,
+      });
+      continue;
+    }
     if (stopAfterFailure) {
       results.push({
         id: phase.id,
@@ -363,6 +418,7 @@ export async function runPlanDirectoryWorkflow(options) {
         webEnv,
         reuseBranchInfo: branchInfo,
         skipFinalReview: true,
+        abortSignal,
         onEvent: (ev) => onEvent({ ...ev, phaseId: phase.id }),
       });
 
@@ -372,7 +428,9 @@ export async function runPlanDirectoryWorkflow(options) {
       results.push({ id: phase.id, fileName: phase.fileName, ...report });
       emit('phase_done', { phaseId: phase.id, status: report.status });
 
-      if (report.status === 'failed' || report.status === 'partial') {
+      if (report.status === 'cancelled') {
+        stopAfterFailure = true;
+      } else if (report.status === 'failed' || report.status === 'partial') {
         if (!continueOnError) stopAfterFailure = true;
       }
     } catch (err) {
@@ -436,7 +494,7 @@ export async function runPlanDirectoryWorkflow(options) {
     planName: loaded.planName,
     planDir: loaded.planDir,
     branch: branchInfo,
-    total: loaded.phases.length,
+    total: phasesToRun.length,
     completed,
     failed,
     skipped,

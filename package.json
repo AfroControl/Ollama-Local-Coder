@@ -1,7 +1,7 @@
 {
   "name": "ollama-local-coder",
-  "version": "0.1.0",
-  "description": "Zero-dependency local coding CLI orchestrator powered by ollama-local-mcp with 14B/7B role routing, deterministic path resolution, atomic SEARCH/REPLACE patching, and Git rollback safety.",
+  "version": "0.2.0",
+  "description": "Local coding studio MCP App, Antigravity plugin, and CLI orchestrator powered by ollama-local-mcp with 14B/7B role routing, persistent dialogue sheets, atomic SEARCH/REPLACE patching, and Git rollback safety.",
   "type": "module",
   "private": false,
   "license": "MIT",
@@ -9,7 +9,10 @@
     "local-coder": "./bin/local-coder.mjs"
   },
   "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "install:plugin": "node scripts/install-plugin.mjs",
     "test": "node --test tests/coder.test.mjs",
+    "test:all": "node --test tests/coder.test.mjs tests/session-job.test.mjs tests/mcp-app.test.mjs tests/ui-server.test.mjs",
     "start": "node bin/local-coder.mjs"
   },
   "engines": {
@@ -22,5 +25,9 @@
     "coding-agent",
     "cli",
     "qwen2.5-coder"
-  ]
+  ],
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "esbuild": "^0.28.2"
+  }
 }

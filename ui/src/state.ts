@@ -1,0 +1,140 @@
+import type { HostCapabilities } from './transport.ts';
+
+export type CoderMode = 'run' | 'plan-dir' | 'test' | 'fix';
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+  pinned: boolean;
+  archived: boolean;
+  repoDir: string;
+  activeBranch: string;
+  planDir: string;
+  mode: CoderMode;
+  activeJob: { jobId: string; status: string; mode: string } | null;
+  lastStatus: string;
+  messageCount: number;
+}
+
+export interface SessionDoc {
+  id: string;
+  title: string;
+  pinned: boolean;
+  archived: boolean;
+  repoDir: string;
+  baseBranch: string;
+  activeBranch: string;
+  planDir: string;
+  settings: {
+    mode: CoderMode;
+    verifyCmd: string;
+    web: boolean;
+    webProvider: string;
+    dryRun: boolean;
+    autoApprove: boolean;
+    continueOnError: boolean;
+    numCtx: number;
+    maxSteps: number;
+    maxMinutes: number;
+  };
+  activeJob: { jobId: string; status: string; mode: string } | null;
+  lastStatus: string;
+  messages: Array<{
+    id: string;
+    role: string;
+    kind: string;
+    text?: string;
+    payload?: any;
+    ts: string;
+  }>;
+}
+
+export interface PlanFolderInfo {
+  planName: string;
+  planDir: string;
+  phaseCount: number;
+  phases: Array<{
+    index: number;
+    id: string;
+    fileName: string;
+    title: string;
+    task: string;
+    files: string[];
+    verify: string;
+    web: boolean;
+    maxSteps: number | null;
+  }>;
+}
+
+export interface AppState {
+  loading: boolean;
+  dataDir: string;
+  defaultRepoDir: string;
+  repoState: any;
+  ollama: any;
+  sessions: SessionSummary[];
+  showArchived: boolean;
+  searchQuery: string;
+  activeSession: SessionDoc | null;
+  plansBaseDir: string;
+  plans: PlanFolderInfo[];
+  selectedPlanDir: string;
+  selectedPhaseIds: string[];
+  startFromPhase: string;
+  activeJobId: string | null;
+  activeJobStatus: string | null;
+  activeJobCursor: number;
+  liveEvents: any[];
+  pendingPlan: any;
+  composerTask: string;
+  composerFiles: string;
+  composerSpec: string;
+  composerTarget: string;
+  composerOutput: string;
+  composerOverwrite: boolean;
+  composerLogFile: string;
+  showNewPlanForm: boolean;
+  newPlanName: string;
+  newPlanPhases: number;
+  diffModal: { open: boolean; title: string; diffStat: string; diff: string } | null;
+  toast: { text: string; isError: boolean } | null;
+  capabilities: HostCapabilities;
+}
+
+export function createInitialState(capabilities: HostCapabilities): AppState {
+  return {
+    loading: true,
+    dataDir: '',
+    defaultRepoDir: '',
+    repoState: null,
+    ollama: null,
+    sessions: [],
+    showArchived: false,
+    searchQuery: '',
+    activeSession: null,
+    plansBaseDir: '',
+    plans: [],
+    selectedPlanDir: '',
+    selectedPhaseIds: [],
+    startFromPhase: '1',
+    activeJobId: null,
+    activeJobStatus: null,
+    activeJobCursor: 0,
+    liveEvents: [],
+    pendingPlan: null,
+    composerTask: '',
+    composerFiles: '',
+    composerSpec: '',
+    composerTarget: '',
+    composerOutput: '',
+    composerOverwrite: false,
+    composerLogFile: '',
+    showNewPlanForm: false,
+    newPlanName: '',
+    newPlanPhases: 3,
+    diffModal: null,
+    toast: null,
+    capabilities,
+  };
+}

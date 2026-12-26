@@ -210,7 +210,25 @@ export async function runOrchestratedTask(options) {
     webEnv = process.env,
     reuseBranchInfo = null,
     skipFinalReview = false,
+    abortSignal = null,
   } = options;
+
+  const isAborted = () => Boolean(abortSignal?.aborted);
+  const makeCancelledReport = (reason = 'Cancelled by user.') => ({
+    status: 'cancelled',
+    mode: 'run',
+    repoDir,
+    task,
+    branch: branchInfo,
+    plan,
+    steps: stepResults,
+    review: null,
+    diffStat: '',
+    blockedReason: reason,
+    webResearch,
+    models: { code: codeModel, verify: verifyModel },
+    durationMs: Date.now() - startedAt,
+  });
 
   const startedAt = Date.now();
   const repoDir = path.resolve(rawRepoDir);
@@ -231,6 +249,8 @@ export async function runOrchestratedTask(options) {
   const status = await mcpClient.callToolJson('ollama_status', {}, 30000);
   const codeModel = codeModelOverride || status?.roleModels?.code || status?.defaultModel;
   const verifyModel = verifyModelOverride || status?.roleModels?.verify || codeModel;
+
+  if (isAborted()) return makeCancelledReport();
 
   // Stage 1: Discover (0 LLM tokens + optional nomic-embed-text)
   emit('discover_start', { repoDir });
@@ -431,6 +451,10 @@ export async function runOrchestratedTask(options) {
   let committedSteps = 0;
 
   for (const step of plan.steps) {
+    if (isAborted()) {
+      blockedReason = 'Cancelled by user.';
+      return makeCancelledReport(blockedReason);
+    }
     if (Date.now() > deadlineMs) {
       blockedReason = `Time budget exceeded (${maxMinutes} min) before step ${step.id}.`;
       emit('budget_exceeded', { stepId: step.id, blockedReason });
@@ -455,6 +479,12 @@ export async function runOrchestratedTask(options) {
     let lastError = null;
 
     for (const { attempt, model, role } of attemptsPlan) {
+      if (isAborted()) {
+        if (!dryRun && (lastTouched.length > 0 || lastCreated.length > 0)) {
+          await rollbackStep({ repoDir, touchedFiles: lastTouched, createdFiles: lastCreated, allowDirty });
+        }
+        return makeCancelledReport('Cancelled by user during step execution.');
+      }
       if (Date.now() > deadlineMs) {
         blockedReason = `Time budget exceeded (${maxMinutes} min) during step ${step.id}.`;
         lastError = blockedReason;
