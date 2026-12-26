@@ -51,7 +51,7 @@ function renderSidebar(state: AppState): string {
         <div class="lc-session-item ${isActive ? 'active' : ''}" data-action="select-session" data-id="${esc(s.id)}">
           <div class="lc-session-title">${s.pinned ? '📌 ' : ''}${esc(s.title)}</div>
           <div class="lc-session-meta">
-            <span>${esc(repoLabel(s.repoDir))}${s.activeBranch ? ` · ${esc(s.activeBranch.replace(/^local-coder\//, ''))}` : ''}</span>
+            <span>${esc(repoLabel(s.repoDir))}${s.activeBranch ? ` · ${esc(s.activeBranch.replace(/^local-coder\//, ''))}` : ''} · ${s.messageCount || 0} msgs</span>
             ${badge}
           </div>
           <div class="lc-session-actions">

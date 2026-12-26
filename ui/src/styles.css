@@ -50,7 +50,7 @@ select {
 
 .lc-shell {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: clamp(300px, 27vw, 370px) minmax(0, 1fr);
   width: 100%;
   height: 100%;
 }
@@ -177,22 +177,23 @@ select {
 .lc-session-list {
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
 .lc-session-item {
-  border: 1px solid transparent;
-  background: transparent;
-  border-radius: 8px;
-  padding: 8px 9px;
+  border: 1px solid var(--lc-border);
+  background: var(--lc-bg);
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-height: 88px;
   cursor: pointer;
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 7px;
 }
 
 .lc-session-item:hover {
@@ -206,35 +207,39 @@ select {
 
 .lc-session-title {
   font-weight: 600;
-  font-size: 12.5px;
-  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
 
 .lc-session-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  flex-wrap: wrap;
   color: var(--lc-text-2);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .lc-session-actions {
   display: flex;
-  gap: 4px;
-  margin-top: 2px;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .lc-icon-btn {
-  border: none;
-  background: transparent;
-  color: var(--lc-text-3);
+  border: 1px solid var(--lc-border);
+  background: var(--lc-bg-2);
+  color: var(--lc-text-2);
   cursor: pointer;
-  padding: 1px 4px;
-  font-size: 11px;
-  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 6px;
 }
 
 .lc-icon-btn:hover {
@@ -515,7 +520,7 @@ select {
 @media (max-width: 720px) {
   .lc-shell {
     grid-template-columns: 1fr;
-    grid-template-rows: 170px minmax(0, 1fr);
+    grid-template-rows: 240px minmax(0, 1fr);
   }
   .lc-sidebar {
     border-right: none;
