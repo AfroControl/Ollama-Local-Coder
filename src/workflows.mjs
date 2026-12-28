@@ -311,6 +311,12 @@ export async function runPlanDirectoryWorkflow(options) {
     totalPhases: loaded.phases.length,
     selectedCount: phasesToRun.length,
     planDir: loaded.planDir,
+    phases: phasesToRun.map((p, idx) => ({
+      id: p.id,
+      index: idx + 1,
+      fileName: p.fileName,
+      task: p.task,
+    })),
   });
 
   if (!yes && !dryRun && typeof confirmPlan === 'function') {
@@ -358,7 +364,8 @@ export async function runPlanDirectoryWorkflow(options) {
   let stopAfterFailure = false;
   let committedAny = false;
 
-  for (const phase of phasesToRun) {
+  for (let phaseIdx = 0; phaseIdx < phasesToRun.length; phaseIdx += 1) {
+    const phase = phasesToRun[phaseIdx];
     if (abortSignal?.aborted) {
       results.push({
         id: phase.id,
@@ -395,7 +402,13 @@ export async function runPlanDirectoryWorkflow(options) {
     }
 
     const remainingMin = Math.max(1, Math.ceil((deadlineMs - Date.now()) / 60_000));
-    emit('phase_start', { phaseId: phase.id, fileName: phase.fileName, task: phase.task });
+    emit('phase_start', {
+      phaseId: phase.id,
+      phaseIndex: phaseIdx + 1,
+      totalPhases: phasesToRun.length,
+      fileName: phase.fileName,
+      task: phase.task,
+    });
 
     try {
       const report = await runOrchestratedTask({
@@ -426,7 +439,12 @@ export async function runPlanDirectoryWorkflow(options) {
         committedAny = true;
       }
       results.push({ id: phase.id, fileName: phase.fileName, ...report });
-      emit('phase_done', { phaseId: phase.id, status: report.status });
+      emit('phase_done', {
+        phaseId: phase.id,
+        status: report.status,
+        durationMs: report.durationMs || 0,
+        stepsCount: Array.isArray(report.steps) ? report.steps.length : 0,
+      });
 
       if (report.status === 'cancelled') {
         stopAfterFailure = true;
@@ -444,6 +462,7 @@ export async function runPlanDirectoryWorkflow(options) {
         steps: [],
         durationMs: 0,
       });
+      emit('phase_done', { phaseId: phase.id, status: 'failed', error: err.message });
       if (!continueOnError) stopAfterFailure = true;
     }
   }

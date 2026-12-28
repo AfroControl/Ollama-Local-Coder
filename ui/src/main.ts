@@ -1,3 +1,4 @@
+import { formatDuration, saveLang } from './i18n.ts';
 import { renderApp } from './render.ts';
 import { createInitialState, type CoderMode } from './state.ts';
 import { createTransport } from './transport.ts';
@@ -7,6 +8,7 @@ const transport = createTransport();
 const state = createInitialState(transport.getCapabilities());
 
 let pollTimer: number | null = null;
+let liveClockTimer: number | null = null;
 let toastTimer: number | null = null;
 
 function paint() {
@@ -29,6 +31,20 @@ function stopPolling() {
     window.clearTimeout(pollTimer);
     pollTimer = null;
   }
+  if (liveClockTimer) {
+    window.clearInterval(liveClockTimer);
+    liveClockTimer = null;
+  }
+}
+
+function ensureLiveClock() {
+  if (liveClockTimer || !state.activeJobId) return;
+  liveClockTimer = window.setInterval(() => {
+    const el = document.getElementById('lc-live-timer');
+    const startedIso = state.activeProgress?.startedAt || state.activeStartedAt;
+    if (!el || !startedIso) return;
+    el.textContent = formatDuration(Date.now() - Date.parse(startedIso));
+  }, 1000);
 }
 
 async function refreshSessions() {
@@ -219,10 +235,16 @@ async function loadSession(sessionId: string) {
     state.activeJobId = res.session.activeJob.jobId;
     state.activeJobStatus = res.session.activeJob.status;
     state.activeJobCursor = 0;
+    state.activeProgress = null;
+    state.activeStartedAt = '';
+    state.activityLogOpen = false;
     void pollActiveJob();
   } else {
     state.activeJobId = null;
     state.activeJobStatus = null;
+    state.activeProgress = null;
+    state.activeStartedAt = '';
+    state.activityLogOpen = false;
     state.liveEvents = [];
     stopPolling();
   }
@@ -233,8 +255,15 @@ async function loadSession(sessionId: string) {
 }
 
 async function pollActiveJob() {
-  stopPolling();
-  if (!state.activeJobId) return;
+  if (pollTimer) {
+    window.clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  if (!state.activeJobId) {
+    stopPolling();
+    return;
+  }
+  ensureLiveClock();
   try {
     const res = await transport.callTool('app_poll_job', {
       job_id: state.activeJobId,
@@ -244,6 +273,8 @@ async function pollActiveJob() {
     state.activeJobStatus = res.status;
     state.activeJobCursor = res.cursor || state.activeJobCursor;
     state.pendingPlan = res.pendingPlan || null;
+    if (res.progress) state.activeProgress = res.progress;
+    if (res.startedAt) state.activeStartedAt = res.startedAt;
     if (Array.isArray(res.events) && res.events.length > 0) {
       state.liveEvents = [...state.liveEvents, ...res.events].slice(-50);
     }
@@ -259,17 +290,25 @@ async function pollActiveJob() {
     }
 
     if (done) {
+      stopPolling();
       state.activeJobId = null;
       state.activeJobStatus = null;
       state.pendingPlan = null;
+      state.activeProgress = null;
+      state.activeStartedAt = '';
+      state.activityLogOpen = false;
       paint();
       return;
     }
     paint();
     pollTimer = window.setTimeout(pollActiveJob, 1000);
   } catch {
+    stopPolling();
     state.activeJobId = null;
     state.activeJobStatus = null;
+    state.activeProgress = null;
+    state.activeStartedAt = '';
+    state.activityLogOpen = false;
     paint();
   }
 }
@@ -341,6 +380,9 @@ async function handleStartJob() {
     state.activeJobId = res.jobId;
     state.activeJobStatus = res.status;
     state.activeJobCursor = 0;
+    state.activeStartedAt = res.startedAt || new Date().toISOString();
+    state.activeProgress = null;
+    state.activityLogOpen = false;
     state.liveEvents = [];
     const refreshed = await transport.callTool('app_get_session', { session_id: s.id });
     state.activeSession = refreshed.session;
@@ -512,6 +554,13 @@ root.addEventListener('click', async (ev) => {
       paint();
     } else if (action === 'toggle-options') {
       state.optionsOpen = !state.optionsOpen;
+      paint();
+    } else if (action === 'toggle-lang') {
+      state.lang = state.lang === 'en' ? 'es' : 'en';
+      saveLang(state.lang);
+      paint();
+    } else if (action === 'toggle-activity-log') {
+      state.activityLogOpen = !state.activityLogOpen;
       paint();
     } else if (action === 'open-folder-picker') {
       const purpose = el.dataset.purpose === 'plan' ? 'plan' : 'repo';

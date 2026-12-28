@@ -493,7 +493,14 @@ export async function runOrchestratedTask(options) {
 
       attemptsUsed = attempt;
       lastModelUsed = model;
-      emit('step_attempt_start', { stepId: step.id, attempt, model, role, description: step.description });
+      emit('step_attempt_start', {
+        stepId: step.id,
+        attempt,
+        model,
+        role,
+        description: step.description,
+        files: step.files || [],
+      });
 
       const fileContext = await loadStepFiles(repoDir, step.files, maxCharsPerFile);
       const patchPrompt = [
@@ -541,6 +548,11 @@ export async function runOrchestratedTask(options) {
         continue;
       }
 
+      emit('patch_apply_start', {
+        stepId: step.id,
+        attempt,
+        operations: (patchPayload?.operations || []).length,
+      });
       const patchResult = await applyPatchBatch({
         repoDir,
         operations: patchPayload?.operations || [],
@@ -614,6 +626,7 @@ export async function runOrchestratedTask(options) {
       }
 
       // Checkpoint commit on step success
+      emit('commit_start', { stepId: step.id, touchedFiles: lastTouched });
       const cp = await checkpoint({
         repoDir,
         message: `local-coder: ${step.description}`,

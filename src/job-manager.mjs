@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { applyProgressEvent, createInitialProgress } from './progress-tracker.mjs';
 import {
   runFixWorkflow,
   runPlanDirectoryWorkflow,
@@ -39,6 +40,7 @@ export class JobManager {
       job.events.splice(0, overflow);
       job.baseCursor += overflow;
     }
+    applyProgressEvent(job.progress, entry);
     if (this.onEvent) {
       this.onEvent({ jobId: job.jobId, sessionId: job.sessionId, status: job.status, event: entry });
     }
@@ -110,6 +112,12 @@ export class JobManager {
             : job.mode === 'queue'
               ? `Run queue: ${params.queueFile || ''}`
               : String(params.task || '').trim();
+
+    job.progress = createInitialProgress({
+      mode: job.mode,
+      startedAt: job.startedAt,
+      summary: promptSummary,
+    });
 
     await this.sessionStore.appendMessage(sessionId, {
       role: 'user',
@@ -295,6 +303,8 @@ export class JobManager {
       job.result = result;
       job.status = result?.status || 'completed';
       job.finishedAt = new Date().toISOString();
+      const finishedProgress = structuredClone(job.progress);
+      applyProgressEvent(finishedProgress, { stage: 'job_finished', status: job.status, ts: job.finishedAt });
 
       await this.sessionStore.appendMessage(job.sessionId, {
         role: 'assistant',
@@ -319,6 +329,7 @@ export class JobManager {
               }
             : null,
           durationMs: result?.durationMs || 0,
+          progress: finishedProgress,
         },
       });
 
@@ -333,11 +344,13 @@ export class JobManager {
       job.error = err?.message || String(err);
       job.status = job.controller.signal.aborted ? 'cancelled' : 'failed';
       job.finishedAt = new Date().toISOString();
+      const finishedProgress = structuredClone(job.progress);
+      applyProgressEvent(finishedProgress, { stage: 'job_finished', status: job.status, error: job.error, ts: job.finishedAt });
       await this.sessionStore.appendMessage(job.sessionId, {
         role: 'assistant',
         kind: 'error',
         text: job.error,
-        payload: { jobId: job.jobId, status: job.status },
+        payload: { jobId: job.jobId, status: job.status, progress: finishedProgress },
       });
       await this.sessionStore.updateSession(job.sessionId, {
         activeJob: null,
@@ -373,6 +386,7 @@ export class JobManager {
       cursor: nextCursor,
       events: slice,
       pendingPlan: job.pendingPlan,
+      progress: job.progress,
       result: job.result,
       error: job.error,
       startedAt: job.startedAt,

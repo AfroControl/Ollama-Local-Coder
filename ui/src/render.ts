@@ -1,3 +1,4 @@
+import { formatDuration, formatStageLabel, t, type UiLang } from './i18n.ts';
 import type { AppState, PlanFolderInfo } from './state.ts';
 
 function esc(value: unknown): string {
@@ -80,17 +81,17 @@ function renderSidebar(state: AppState): string {
     <aside class="lc-sidebar">
       <div class="lc-brand">
         <span class="lc-brand-title">Local Coder</span>
-        <button class="lc-btn lc-btn-primary lc-btn-sm" title="Create a new local dialogue sheet" data-action="new-session">+ New</button>
+        <button class="lc-btn lc-btn-primary lc-btn-sm" title="${esc(t(state.lang, 'newSheetBtn'))}" data-action="new-session">${esc(t(state.lang, 'newSheet'))}</button>
       </div>
       <div class="lc-sidebar-controls">
-        <input class="lc-input" id="lc-search" placeholder="Search sheets..." value="${esc(state.searchQuery)}" />
+        <input class="lc-input" id="lc-search" placeholder="${esc(t(state.lang, 'searchSheets'))}" value="${esc(state.searchQuery)}" />
         <div class="lc-tabs">
-          <button class="lc-tab ${!state.showArchived ? 'active' : ''}" data-action="tab-active">Active</button>
-          <button class="lc-tab ${state.showArchived ? 'active' : ''}" data-action="tab-archived">Archived</button>
+          <button class="lc-tab ${!state.showArchived ? 'active' : ''}" data-action="tab-active">${esc(t(state.lang, 'activeTab'))}</button>
+          <button class="lc-tab ${state.showArchived ? 'active' : ''}" data-action="tab-archived">${esc(t(state.lang, 'archivedTab'))}</button>
         </div>
       </div>
       <div class="lc-session-list">
-        ${items || '<div style="padding:12px;color:var(--lc-text-3);font-size:12px">No sheets in this view.</div>'}
+        ${items || `<div style="padding:12px;color:var(--lc-text-3);font-size:12px">${esc(t(state.lang, 'noSheets'))}</div>`}
       </div>
     </aside>
   `;
@@ -98,13 +99,14 @@ function renderSidebar(state: AppState): string {
 
 function renderTopbar(state: AppState): string {
   const s = state.activeSession;
+  const lang = state.lang;
   const mode = s?.settings?.mode || 'run';
   const ollamaOk = Boolean(state.ollama?.ok);
   const activeCode = s?.settings?.codeModel || state.ollama?.roleModels?.code || '7B';
   const activeVerify = s?.settings?.verifyModel || state.ollama?.roleModels?.verify || '14B';
   const modelPillText = ollamaOk
     ? `${shortModelLabel(activeCode)} / ${shortModelLabel(activeVerify)}`
-    : 'Offline';
+    : t(lang, 'offline');
   const repoDir = s?.repoDir || state.defaultRepoDir || '';
   const branchText = state.repoState?.isGitRepo
     ? `${state.repoState.branch || 'HEAD'}${state.repoState.isDirty ? '*' : ''}`
@@ -128,57 +130,310 @@ function renderTopbar(state: AppState): string {
     <header class="lc-topbar">
       <div class="lc-topbar-row">
         <div class="lc-topbar-left">
-          <button class="lc-icon-btn" title="${state.sidebarOpen ? 'Hide sheets sidebar' : 'Show sheets sidebar'}" data-action="toggle-sidebar">☰</button>
-          <button class="lc-project-btn" title="${esc(repoDir || 'Click to choose a project folder')}" data-action="open-folder-picker" data-purpose="repo">
+          <button class="lc-icon-btn" title="${esc(t(lang, state.sidebarOpen ? 'toggleSidebarHide' : 'toggleSidebarShow'))}" data-action="toggle-sidebar">☰</button>
+          <button class="lc-project-btn" title="${esc(repoDir || t(lang, 'selectProject'))}" data-action="open-folder-picker" data-purpose="repo">
             <span>📁</span>
-            <span class="lc-project-name">${esc(repoDir ? repoLabel(repoDir) : 'Select project…')}</span>
+            <span class="lc-project-name">${esc(repoDir ? repoLabel(repoDir) : t(lang, 'selectProject'))}</span>
             ${branchText ? `<span class="lc-project-branch"><span class="lc-status-dot ${branchDotClass}"></span>${esc(branchText)}</span>` : ''}
           </button>
-          <button class="lc-btn lc-btn-sm" title="Browse for a project repository" data-action="open-folder-picker" data-purpose="repo">Browse…</button>
+          <button class="lc-btn lc-btn-sm" title="${esc(t(lang, 'chooseProjectFolder'))}" data-action="open-folder-picker" data-purpose="repo">${esc(t(lang, 'browse'))}</button>
         </div>
         <div class="lc-topbar-right">
-          <button class="lc-pill-btn ${ollamaOk ? 'ok' : 'err'}" title="Configure local Ollama models (${esc(activeCode)} / ${esc(activeVerify)})" data-action="open-models">
+          <button class="lc-pill-btn ${ollamaOk ? 'ok' : 'err'}" title="${esc(t(lang, 'modelsTitle'))} (${esc(activeCode)} / ${esc(activeVerify)})" data-action="open-models">
             <span class="lc-status-dot ${ollamaOk ? 'ok' : 'err'}"></span>
             <span>${esc(modelPillText)}</span>
           </button>
-          <button class="lc-btn lc-btn-sm" title="View accumulated changes on the local-coder/* branch" data-action="open-diff" ${repoDir ? '' : 'disabled'}>Diff</button>
-          <button class="lc-icon-btn" title="Open step-by-step tutorial" data-action="open-guide">?</button>
+          <button class="lc-btn lc-btn-sm" title="${esc(t(lang, 'diffTitle'))}" data-action="open-diff" ${repoDir ? '' : 'disabled'}>${esc(t(lang, 'diff'))}</button>
+          <button class="lc-btn lc-btn-sm" title="${esc(t(lang, 'switchLangTitle'))}" data-action="toggle-lang">${lang === 'en' ? 'ES' : 'EN'}</button>
+          <button class="lc-icon-btn" title="${esc(t(lang, 'guideTitle'))}" data-action="open-guide">?</button>
         </div>
       </div>
       <div class="lc-topbar-row">
         <div class="lc-mode-bar">
           ${(['run', 'plan-dir', 'test', 'fix'] as const)
             .map((m) => {
-              const title =
+              const label =
                 m === 'run'
-                  ? 'Scoped task (1–3 files)'
+                  ? t(lang, 'modeRun')
                   : m === 'plan-dir'
-                    ? 'Run an N-phase plan from local-plans/'
+                    ? t(lang, 'modePlanDir')
                     : m === 'test'
-                      ? 'Generate and verify unit tests'
-                      : 'Diagnose and fix an error from a .log file';
-              return `<button class="lc-mode-btn ${mode === m ? 'active' : ''}" title="${title}" data-action="set-mode" data-mode="${m}">${m === 'run' ? 'Run' : m === 'plan-dir' ? 'Plan Dir' : m === 'test' ? 'Tests' : 'Fix Log'}</button>`;
+                      ? t(lang, 'modeTest')
+                      : t(lang, 'modeFix');
+              return `<button class="lc-mode-btn ${mode === m ? 'active' : ''}" data-action="set-mode" data-mode="${m}">${esc(label)}</button>`;
             })
             .join('')}
         </div>
-        <button class="lc-btn lc-btn-sm ${state.optionsOpen ? 'lc-btn-active' : ''}" title="Show or hide run options" data-action="toggle-options">
-          ⚙ Options${activeOptionsCount > 0 ? ` <span class="lc-count-badge">${activeOptionsCount}</span>` : ''}
+        <button class="lc-btn lc-btn-sm ${state.optionsOpen ? 'lc-btn-active' : ''}" data-action="toggle-options">
+          ⚙ ${esc(t(lang, 'options'))}${activeOptionsCount > 0 ? ` <span class="lc-count-badge">${activeOptionsCount}</span>` : ''}
         </button>
       </div>
       ${
         state.optionsOpen
           ? `<div class="lc-options-drawer">
-              <input class="lc-input lc-options-verify" id="lc-verify-input" title="Verification command run after each patch (e.g. node --test, ./gradlew test)" placeholder="Verify cmd (e.g. npm test)" value="${esc(s?.settings?.verifyCmd || '')}" />
-              <label class="lc-toggle" title="Simulate plan and patches without creating a branch or editing files"><input type="checkbox" id="lc-opt-dry" ${s?.settings?.dryRun ? 'checked' : ''} /> Dry Run</label>
-              <label class="lc-toggle" title="Search docs/errors via Tavily or Brave Search API (requires API key)"><input type="checkbox" id="lc-opt-web" ${s?.settings?.web ? 'checked' : ''} /> Web</label>
-              <label class="lc-toggle" title="Execute the proposed plan without pausing for manual approval"><input type="checkbox" id="lc-opt-auto" ${s?.settings?.autoApprove ? 'checked' : ''} /> Auto-approve</label>
-              ${mode === 'plan-dir' ? `<label class="lc-toggle" title="Keep running subsequent phases if one phase fails"><input type="checkbox" id="lc-opt-continue" ${s?.settings?.continueOnError ? 'checked' : ''} /> Continue on error</label>` : ''}
-              ${state.capabilities.canUpdateModelContext && s ? `<button class="lc-btn lc-btn-sm" title="Attach this sheet summary to the parent chat" data-action="attach-context">Attach</button>` : ''}
-              ${state.capabilities.canMessage && s ? `<button class="lc-btn lc-btn-sm" title="Send this sheet summary to the parent chat" data-action="send-to-host">Send</button>` : ''}
+              <input class="lc-input lc-options-verify" id="lc-verify-input" placeholder="${esc(t(lang, 'verifyCmdPlaceholder'))}" value="${esc(s?.settings?.verifyCmd || '')}" />
+              <label class="lc-toggle"><input type="checkbox" id="lc-opt-dry" ${s?.settings?.dryRun ? 'checked' : ''} /> ${esc(t(lang, 'dryRun'))}</label>
+              <label class="lc-toggle"><input type="checkbox" id="lc-opt-web" ${s?.settings?.web ? 'checked' : ''} /> ${esc(t(lang, 'web'))}</label>
+              <label class="lc-toggle"><input type="checkbox" id="lc-opt-auto" ${s?.settings?.autoApprove ? 'checked' : ''} /> ${esc(t(lang, 'autoApprove'))}</label>
+              ${mode === 'plan-dir' ? `<label class="lc-toggle"><input type="checkbox" id="lc-opt-continue" ${s?.settings?.continueOnError ? 'checked' : ''} /> ${esc(t(lang, 'continueOnError'))}</label>` : ''}
+              ${state.capabilities.canUpdateModelContext && s ? `<button class="lc-btn lc-btn-sm" data-action="attach-context">${esc(t(lang, 'attach'))}</button>` : ''}
+              ${state.capabilities.canMessage && s ? `<button class="lc-btn lc-btn-sm" data-action="send-to-host">${esc(t(lang, 'send'))}</button>` : ''}
             </div>`
           : ''
       }
     </header>
+  `;
+}
+
+function renderStatusIcon(status: string): string {
+  const s = String(status || 'pending').toLowerCase();
+  if (s === 'completed' || s === 'committed' || s === 'done' || s === 'dry_run' || s === 'dry_run_ok') {
+    return '<span class="lc-check-icon ok">✓</span>';
+  }
+  if (s === 'running' || s === 'awaiting_approval') {
+    return '<span class="lc-check-icon active"><span class="lc-step-spin"></span></span>';
+  }
+  if (s === 'failed' || s === 'rolled_back' || s === 'cancelled') {
+    return '<span class="lc-check-icon err">✕</span>';
+  }
+  if (s === 'partial' || s === 'warning') {
+    return '<span class="lc-check-icon warn">!</span>';
+  }
+  if (s === 'skipped') {
+    return '<span class="lc-check-icon skipped">–</span>';
+  }
+  return '<span class="lc-check-icon pending">○</span>';
+}
+
+function formatStepSubstage(lang: UiLang, step: any): string {
+  const model = step.model ? shortModelLabel(step.model) : '';
+  const attempt = step.attempt ? t(lang, 'attemptOf', { n: step.attempt }) : '';
+  const escalated = step.role === 'verify' && Number(step.attempt || 0) >= 3 ? ` · ${t(lang, 'escalated14b')}` : '';
+  if (step.substage === 'generate') {
+    return `${t(lang, 'editing')}${model ? ` ${model}` : ''}${attempt ? ` (${attempt})` : ''}${escalated}`;
+  }
+  if (step.substage === 'patch') return t(lang, 'applyingPatch');
+  if (step.substage === 'verify') {
+    return `${t(lang, 'verifying')}${step.verifyCmd ? `: ${step.verifyCmd}` : ''}`;
+  }
+  if (step.substage === 'commit') return t(lang, 'committing');
+  if (step.substage === 'retry') return `${t(lang, 'retrying')}${step.error ? `: ${String(step.error).slice(0, 70)}` : ''}`;
+  return '';
+}
+
+function renderStepRows(steps: any[], lang: UiLang): string {
+  return steps
+    .map((st) => {
+      const isRun = st.status === 'running';
+      const isDone = st.status === 'committed' || st.status === 'dry_run_ok';
+      const isErr = st.status === 'rolled_back' || st.status === 'failed';
+      const cls = isRun ? 'active' : isDone ? 'done' : isErr ? 'err' : '';
+      const subText = isRun ? formatStepSubstage(lang, st) : '';
+      const rightMeta = st.sha
+        ? `<code class="lc-sha">${esc(String(st.sha).slice(0, 7))}</code>`
+        : isDone && st.touchedFiles?.length
+          ? `${st.touchedFiles.length} file${st.touchedFiles.length === 1 ? '' : 's'}`
+          : '';
+      return `
+        <div class="lc-check-item ${cls}">
+          ${renderStatusIcon(st.status)}
+          <div class="lc-check-body">
+            <div class="lc-check-line">
+              <span class="lc-check-text">${esc(st.description || `Step ${st.id}`)}</span>
+              ${rightMeta ? `<span class="lc-check-meta">${rightMeta}</span>` : ''}
+            </div>
+            ${subText ? `<div class="lc-check-sub">${esc(subText)}</div>` : ''}
+            ${isErr && st.error ? `<div class="lc-check-err">${esc(String(st.error).slice(0, 140))}</div>` : ''}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderProgressChecklist(progress: any, lang: UiLang, isLive: boolean): string {
+  if (!progress) return '';
+  const parts: string[] = [];
+
+  if (progress.branch) {
+    parts.push(
+      `<div class="lc-check-item done">
+        ${renderStatusIcon('done')}
+        <div class="lc-check-body">
+          <div class="lc-check-line">
+            <span class="lc-check-text">${esc(t(lang, 'branch'))}: <code>${esc(progress.branch)}</code></span>
+          </div>
+        </div>
+      </div>`
+    );
+  }
+
+  if (progress.mode === 'plan-dir' && Array.isArray(progress.phases) && progress.phases.length > 0) {
+    for (const ph of progress.phases) {
+      const isRun = ph.status === 'running';
+      const isDone = ph.status === 'completed' || ph.status === 'dry_run';
+      const isErr = ph.status === 'failed' || ph.status === 'cancelled';
+      const cls = isRun ? 'active' : isDone ? 'done' : isErr ? 'err' : '';
+      const metaParts: string[] = [];
+      if (ph.durationMs) metaParts.push(formatDuration(ph.durationMs));
+      else if (isRun) metaParts.push(t(lang, 'statusRunning'));
+      else if (ph.status === 'pending') metaParts.push(t(lang, 'statusPending'));
+      else if (ph.status === 'skipped') metaParts.push(t(lang, 'statusSkipped'));
+      else if (isErr) metaParts.push(t(lang, 'statusFailed'));
+      else if (ph.status === 'partial') metaParts.push(t(lang, 'statusPartial'));
+
+      const subSteps = Array.isArray(ph.steps) && ph.steps.length > 0
+        ? `<div class="lc-check-substeps">${renderStepRows(ph.steps, lang)}</div>`
+        : isRun && ph.currentSubstage
+          ? `<div class="lc-check-substeps"><div class="lc-check-sub">${esc(formatStageLabel(lang, ph.currentSubstage, progress.currentDetail))}</div></div>`
+          : '';
+
+      parts.push(
+        `<div class="lc-check-item ${cls}">
+          ${renderStatusIcon(ph.status)}
+          <div class="lc-check-body">
+            <div class="lc-check-line">
+              <span class="lc-check-text"><strong>${esc(t(lang, 'phaseLabel', { n: ph.index }))}</strong> · ${esc(ph.fileName)}${ph.task ? ` <span class="lc-check-muted">— ${esc(ph.task)}</span>` : ''}</span>
+              <span class="lc-check-meta">${esc(metaParts.join(' · '))}</span>
+            </div>
+            ${ph.error ? `<div class="lc-check-err">${esc(ph.error)}</div>` : ''}
+            ${subSteps}
+          </div>
+        </div>`
+      );
+    }
+  } else {
+    const prep = progress.prep || {};
+    const prepItems = [
+      { key: 'discover', label: t(lang, 'repoMap'), status: prep.discover || 'pending' },
+      ...(prep.web && prep.web !== 'skipped'
+        ? [{ key: 'web', label: t(lang, 'webResearch'), status: prep.web }]
+        : []),
+      { key: 'extract', label: t(lang, 'contextExtract'), status: prep.extract || 'pending' },
+      { key: 'plan', label: t(lang, 'plan14b'), status: prep.plan || 'pending' },
+    ];
+    parts.push(
+      `<div class="lc-prep-bar">
+        ${prepItems
+          .map(
+            (it) => `<span class="lc-prep-chip ${it.status === 'done' ? 'done' : it.status === 'running' || it.status === 'awaiting_approval' ? 'active' : ''}">
+              ${it.status === 'running' || it.status === 'awaiting_approval' ? '<span class="lc-step-spin"></span>' : it.status === 'done' ? '✓' : '○'}
+              ${esc(it.label)}
+            </span>`
+          )
+          .join('')}
+      </div>`
+    );
+    if (Array.isArray(progress.steps) && progress.steps.length > 0) {
+      parts.push(renderStepRows(progress.steps, lang));
+    }
+  }
+
+  const rev = progress.review || {};
+  if (rev.status && (rev.status !== 'skipped' || isLive)) {
+    const revCls = rev.status === 'running' ? 'active' : rev.status === 'done' ? 'done' : rev.status === 'warning' ? 'warn' : '';
+    const revMeta = rev.risk
+      ? `<span class="lc-pill ${rev.risk === 'high' ? 'err' : rev.risk === 'medium' ? 'warn' : 'ok'}">${esc(rev.risk)}</span>`
+      : rev.status === 'running'
+        ? esc(t(lang, 'statusRunning'))
+        : rev.status === 'skipped'
+          ? esc(t(lang, 'statusSkipped'))
+          : esc(t(lang, 'statusPending'));
+    parts.push(
+      `<div class="lc-check-item ${revCls}">
+        ${renderStatusIcon(rev.status)}
+        <div class="lc-check-body">
+          <div class="lc-check-line">
+            <span class="lc-check-text">${esc(t(lang, 'finalReview'))}</span>
+            <span class="lc-check-meta">${revMeta}</span>
+          </div>
+          ${rev.error ? `<div class="lc-check-err">${esc(rev.error)}</div>` : ''}
+        </div>
+      </div>`
+    );
+  }
+
+  return `<div class="lc-checklist">${parts.join('')}</div>`;
+}
+
+function summarizeProgressCounts(progress: any, lang: UiLang): string {
+  if (!progress) return '';
+  if (progress.mode === 'plan-dir' && Array.isArray(progress.phases) && progress.phases.length > 0) {
+    const done = progress.phases.filter((p: any) => p.status === 'completed' || p.status === 'dry_run').length;
+    return t(lang, 'phasesCompleted', { done, total: progress.phases.length });
+  }
+  if (Array.isArray(progress.steps) && progress.steps.length > 0) {
+    const done = progress.steps.filter((s: any) => s.status === 'committed' || s.status === 'dry_run_ok').length;
+    return t(lang, 'stepsCompleted', { done, total: progress.steps.length });
+  }
+  return '';
+}
+
+function renderLiveProgressCard(state: AppState): string {
+  if (!state.activeJobId) return '';
+  const lang = state.lang;
+  const progress = state.activeProgress;
+  const status = state.activeJobStatus || 'running';
+  const startedIso = progress?.startedAt || state.activeStartedAt;
+  const elapsedMs = startedIso ? Math.max(0, Date.now() - Date.parse(startedIso)) : 0;
+
+  let headTitle = t(lang, 'working');
+  if (status === 'awaiting_approval') headTitle = t(lang, 'awaitingApproval');
+  else if (status === 'cancelling') headTitle = t(lang, 'cancelling');
+  else if (progress?.mode === 'plan-dir' && progress?.phases?.length) {
+    const activePhase = progress.phases.find((p: any) => p.status === 'running');
+    if (activePhase) {
+      headTitle = `${t(lang, 'working')} · ${t(lang, 'phaseOf', { cur: activePhase.index, total: progress.phases.length })}`;
+    }
+  }
+
+  const stageLine = progress?.currentStage
+    ? formatStageLabel(lang, progress.currentStage, progress.currentDetail || {})
+    : formatStageLabel(lang, state.liveEvents[state.liveEvents.length - 1]?.stage || 'job_started', {});
+
+  const activity = Array.isArray(progress?.activity) ? progress.activity : [];
+  const totalEvents = progress?.totalEvents || activity.length;
+
+  const activityHtml =
+    state.activityLogOpen && activity.length > 0
+      ? `<div class="lc-activity-log">
+          ${[...activity]
+            .reverse()
+            .map((a: any) => {
+              const time = a.ts ? new Date(a.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+              return `<div class="lc-activity-row">
+                <span class="lc-activity-time">${esc(time)}</span>
+                <span class="lc-activity-stage">${esc(formatStageLabel(lang, a.stage, a))}</span>
+                ${a.error ? `<span class="lc-activity-err">${esc(a.error)}</span>` : ''}
+              </div>`;
+            })
+            .join('')}
+        </div>`
+      : '';
+
+  return `
+    <div class="lc-live-card">
+      <div class="lc-live-head">
+        <div class="lc-live-title-group">
+          <span class="lc-spinner"></span>
+          <strong class="lc-live-title">${esc(headTitle)}</strong>
+          <span class="lc-live-timer" id="lc-live-timer">${esc(formatDuration(elapsedMs))}</span>
+        </div>
+        <div class="lc-row" style="gap:8px">
+          <span class="lc-pulse-badge"><span class="lc-pulse-dot"></span>${esc(t(lang, 'activeBadge'))}</span>
+          <button class="lc-btn lc-btn-danger lc-btn-sm" data-action="cancel-job" data-job="${esc(state.activeJobId)}">${esc(t(lang, 'cancel'))}</button>
+        </div>
+      </div>
+      <div class="lc-live-sub">${esc(stageLine)}</div>
+      ${progress ? renderProgressChecklist(progress, lang, true) : ''}
+      ${
+        totalEvents > 0
+          ? `<button class="lc-activity-toggle" data-action="toggle-activity-log">
+              ${state.activityLogOpen ? '▾' : '▸'} ${esc(state.activityLogOpen ? t(lang, 'hideActivity') : t(lang, 'detailedActivity', { n: totalEvents }))}
+            </button>${activityHtml}`
+          : ''
+      }
+    </div>
   `;
 }
 
@@ -204,15 +459,15 @@ function renderMessage(msg: any, state: AppState): string {
     const isPending = p.approval === 'pending' && state.activeJobStatus === 'awaiting_approval';
     return `
       <div class="lc-msg plan">
-        <div class="lc-msg-header"><strong>Proposed Plan (14B)</strong>${statusPill(p.approval || 'pending')}</div>
+        <div class="lc-msg-header"><strong>${esc(t(state.lang, 'proposedPlan'))}</strong>${statusPill(p.approval || 'pending')}</div>
         <div>${esc(p.summary || '')}</div>
         ${p.verify_command ? `<div style="font-size:11.5px;margin-top:4px"><strong>Verify:</strong> <code>${esc(p.verify_command)}</code></div>` : ''}
         <ol class="lc-plan-steps">${stepsHtml}</ol>
         ${
           isPending
             ? `<div class="lc-row">
-                <button class="lc-btn lc-btn-ok" data-action="approve-plan" data-job="${esc(p.jobId || state.activeJobId)}">Approve &amp; Create Branch</button>
-                <button class="lc-btn lc-btn-danger" data-action="reject-plan" data-job="${esc(p.jobId || state.activeJobId)}">Cancel</button>
+                <button class="lc-btn lc-btn-ok" data-action="approve-plan" data-job="${esc(p.jobId || state.activeJobId)}">${esc(t(state.lang, 'approveBranch'))}</button>
+                <button class="lc-btn lc-btn-danger" data-action="reject-plan" data-job="${esc(p.jobId || state.activeJobId)}">${esc(t(state.lang, 'cancel'))}</button>
               </div>`
             : ''
         }
@@ -252,22 +507,40 @@ function renderMessage(msg: any, state: AppState): string {
   if (msg.kind === 'report') {
     const r = msg.payload || {};
     const risk = r.review?.llm_review?.risk_level;
+    const progSummary = r.progress ? summarizeProgressCounts(r.progress, state.lang) : '';
+    const progDur = r.durationMs ? formatDuration(r.durationMs) : '';
+    const collapsedProgress = r.progress
+      ? `<details class="lc-progress-details">
+          <summary>${esc(t(state.lang, 'executionProgress'))}${progSummary ? ` · ${esc(progSummary)}` : ''}${progDur ? ` · ${esc(progDur)}` : ''}</summary>
+          ${renderProgressChecklist(r.progress, state.lang, false)}
+        </details>`
+      : '';
     return `
       <div class="lc-msg">
-        <div class="lc-msg-header"><strong>Result (${esc(r.mode || 'run')})</strong>${statusPill(r.status || 'completed')}</div>
-        ${r.branch?.branch ? `<div style="font-size:12px">Branch: <code>${esc(r.branch.branch)}</code></div>` : ''}
+        <div class="lc-msg-header"><strong>${esc(t(state.lang, 'result'))} (${esc(r.mode || 'run')})</strong>${statusPill(r.status || 'completed')}</div>
+        ${r.branch?.branch ? `<div style="font-size:12px">${esc(t(state.lang, 'branch'))}: <code>${esc(r.branch.branch)}</code></div>` : ''}
         ${r.blockedReason ? `<div style="color:var(--lc-err);margin-top:4px">${esc(r.blockedReason)}</div>` : ''}
         ${risk ? `<div style="margin-top:6px"><strong>14B Review:</strong> ${statusPill(risk)} ${esc(r.review.llm_review.summary || '')}</div>` : ''}
+        ${collapsedProgress}
         ${r.diffStat ? `<pre class="lc-pre">${esc(r.diffStat)}</pre>` : ''}
       </div>
     `;
   }
 
   if (msg.kind === 'error') {
+    const p = msg.payload?.progress;
+    const progSummary = p ? summarizeProgressCounts(p, state.lang) : '';
+    const collapsedProgress = p
+      ? `<details class="lc-progress-details">
+          <summary>${esc(t(state.lang, 'executionProgress'))}${progSummary ? ` · ${esc(progSummary)}` : ''}</summary>
+          ${renderProgressChecklist(p, state.lang, false)}
+        </details>`
+      : '';
     return `
       <div class="lc-msg error">
-        <div class="lc-msg-header"><strong>Error</strong><span>${esc(ts)}</span></div>
+        <div class="lc-msg-header"><strong>${esc(t(state.lang, 'error'))}</strong><span>${esc(ts)}</span></div>
         <div>${esc(msg.text || '')}</div>
+        ${collapsedProgress}
       </div>
     `;
   }
@@ -280,12 +553,12 @@ function renderMessage(msg: any, state: AppState): string {
   `;
 }
 
-function renderEmptySuggestions(): string {
+function renderEmptySuggestions(lang: UiLang): string {
   return `
     <div class="lc-quick-pills">
-      <button class="lc-btn" data-action="open-folder-picker" data-purpose="plan">📂 Browse Plan Folder</button>
-      <button class="lc-btn" data-action="quick-dry-run">Dry Run Task</button>
-      <button class="lc-btn" data-action="quick-models">⚙ Models</button>
+      <button class="lc-btn" data-action="open-folder-picker" data-purpose="plan">📂 ${esc(t(lang, 'browsePlanFolder'))}</button>
+      <button class="lc-btn" data-action="quick-dry-run">${esc(t(lang, 'quickDryRun'))}</button>
+      <button class="lc-btn" data-action="quick-models">⚙ ${esc(t(lang, 'quickModels'))}</button>
     </div>
   `;
 }
@@ -297,10 +570,10 @@ function renderTimeline(state: AppState): string {
       <div class="lc-timeline">
         <div class="lc-empty">
           <h3>Local Coder</h3>
-          <p>Create a dialogue sheet to run local tasks or N-phase plans from <code>local-plans/</code>.</p>
-          ${renderEmptySuggestions()}
+          <p>${esc(t(state.lang, 'emptyWelcomeSub'))}</p>
+          ${renderEmptySuggestions(state.lang)}
           <div class="lc-row" style="justify-content:center;margin-top:12px">
-            <button class="lc-btn lc-btn-primary" data-action="new-session">+ New Sheet</button>
+            <button class="lc-btn lc-btn-primary" data-action="new-session">${esc(t(state.lang, 'newSheetBtn'))}</button>
           </div>
         </div>
       </div>
@@ -308,25 +581,18 @@ function renderTimeline(state: AppState): string {
   }
 
   const msgs = (s.messages || []).map((m) => renderMessage(m, state)).join('');
-  const liveBar = state.activeJobId
-    ? `
-      <div class="lc-live-bar">
-        <span>${statusPill(state.activeJobStatus || 'running')} ${esc(state.liveEvents[state.liveEvents.length - 1]?.stage || 'Running...')}</span>
-        <button class="lc-btn lc-btn-danger lc-btn-sm" data-action="cancel-job" data-job="${esc(state.activeJobId)}">Cancel</button>
-      </div>
-    `
-    : '';
+  const liveCard = renderLiveProgressCard(state);
 
   return `
     <div class="lc-timeline" id="lc-timeline">
       ${
         msgs ||
         `<div class="lc-empty">
-          <p>Pick a folder or start a task below.</p>
-          ${renderEmptySuggestions()}
+          <p>${esc(t(state.lang, 'emptySheetPrompt'))}</p>
+          ${renderEmptySuggestions(state.lang)}
         </div>`
       }
-      ${liveBar}
+      ${liveCard}
     </div>
   `;
 }
@@ -360,9 +626,9 @@ function renderComposer(state: AppState): string {
   if (mode === 'plan-dir') {
     const newPlanForm = state.showNewPlanForm
       ? `<div class="lc-row">
-          <input class="lc-input lc-row-grow" id="lc-new-plan-name" placeholder="Full plan name" value="${esc(state.newPlanName)}" />
+          <input class="lc-input lc-row-grow" id="lc-new-plan-name" placeholder="${esc(t(state.lang, 'planNamePlaceholder'))}" value="${esc(state.newPlanName)}" />
           <input class="lc-input" style="max-width:90px" type="number" min="1" max="20" id="lc-new-plan-phases" value="${state.newPlanPhases}" />
-          <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="create-plan">Create</button>
+          <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="create-plan">${esc(t(state.lang, 'create'))}</button>
         </div>`
       : '';
 
@@ -371,16 +637,16 @@ function renderComposer(state: AppState): string {
         <div class="lc-composer">
           ${renderModeTip(state, mode)}
           <div class="lc-plan-empty">
-            <div class="lc-plan-empty-title">Select a plan folder</div>
-            <div class="lc-plan-empty-sub">Browse to your repo, a <code>local-plans/</code> directory, or a specific plan folder.</div>
+            <div class="lc-plan-empty-title">${esc(t(state.lang, 'selectPlanTitle'))}</div>
+            <div class="lc-plan-empty-sub">${esc(t(state.lang, 'selectPlanSub'))}</div>
             <div class="lc-row">
-              <button class="lc-btn lc-btn-primary" data-action="open-folder-picker" data-purpose="plan">📂 Browse Folder…</button>
-              <button class="lc-btn lc-btn-sm" data-action="toggle-new-plan">+ New plan</button>
+              <button class="lc-btn lc-btn-primary" data-action="open-folder-picker" data-purpose="plan">📂 ${esc(t(state.lang, 'browseFolder'))}</button>
+              <button class="lc-btn lc-btn-sm" data-action="toggle-new-plan">${esc(t(state.lang, 'newPlan'))}</button>
             </div>
             ${newPlanForm}
             <div class="lc-row">
-              <input class="lc-input lc-row-grow" id="lc-plan-path-input" placeholder="Or paste path (e.g. /home/.../local-plans/)" value="${esc(state.planPathDraft)}" />
-              <button class="lc-btn lc-btn-sm" data-action="apply-plan-path">Load</button>
+              <input class="lc-input lc-row-grow" id="lc-plan-path-input" placeholder="${esc(t(state.lang, 'pastePlanPlaceholder'))}" value="${esc(state.planPathDraft)}" />
+              <button class="lc-btn lc-btn-sm" data-action="apply-plan-path">${esc(t(state.lang, 'load'))}</button>
             </div>
           </div>
         </div>
@@ -412,7 +678,7 @@ function renderComposer(state: AppState): string {
     const fromOptions = (selectedPlan?.phases || [])
       .map(
         (ph) =>
-          `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>From phase ${ph.index}</option>`
+          `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>${esc(t(state.lang, 'fromPhase', { n: ph.index }))}</option>`
       )
       .join('');
 
@@ -421,16 +687,16 @@ function renderComposer(state: AppState): string {
         ${renderModeTip(state, mode)}
         <div class="lc-row">
           <select class="lc-select lc-row-grow" id="lc-plan-select">${planOptions}</select>
-          <button class="lc-btn lc-btn-sm" title="Browse for another plan folder" data-action="open-folder-picker" data-purpose="plan">Browse…</button>
+          <button class="lc-btn lc-btn-sm" data-action="open-folder-picker" data-purpose="plan">${esc(t(state.lang, 'browse'))}</button>
           <button class="lc-icon-btn" title="Rescan plan folder" data-action="rescan-plans">↻</button>
-          <button class="lc-icon-btn" title="Create a new plan folder" data-action="toggle-new-plan">+</button>
+          <button class="lc-icon-btn" title="${esc(t(state.lang, 'newPlan'))}" data-action="toggle-new-plan">+</button>
         </div>
         ${selectedPlan ? `<div class="lc-plan-path-caption" title="${esc(selectedPlan.planDir)}">${esc(selectedPlan.planDir)}</div>` : ''}
         ${newPlanForm}
         ${selectedPlan ? `<div class="lc-plan-picker">${phaseRows}</div>` : ''}
         <div class="lc-row" style="justify-content:space-between">
-          <select class="lc-select" style="width:auto;min-width:130px" id="lc-from-phase" title="Resume starting from phase N">${fromOptions || '<option value="1">From phase 1</option>'}</select>
-          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy || !selectedPlan ? 'disabled' : ''}>Run Plan</button>
+          <select class="lc-select" style="width:auto;min-width:130px" id="lc-from-phase">${fromOptions || `<option value="1">${esc(t(state.lang, 'fromPhase', { n: 1 }))}</option>`}</select>
+          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy || !selectedPlan ? 'disabled' : ''}>${esc(t(state.lang, 'runPlan'))}</button>
         </div>
       </div>
     `;
@@ -441,10 +707,10 @@ function renderComposer(state: AppState): string {
       <div class="lc-composer">
         ${renderModeTip(state, mode)}
         <div class="lc-row">
-          <input class="lc-input lc-row-grow" id="lc-target-file" placeholder="Source file (e.g. src/parser.mjs)" value="${esc(state.composerTarget)}" />
-          <input class="lc-input" style="max-width:240px" id="lc-output-file" placeholder="Optional test output" value="${esc(state.composerOutput)}" />
-          <label class="lc-toggle"><input type="checkbox" id="lc-opt-overwrite" ${state.composerOverwrite ? 'checked' : ''} /> Overwrite</label>
-          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Generate Tests (14B)</button>
+          <input class="lc-input lc-row-grow" id="lc-target-file" placeholder="${esc(t(state.lang, 'sourceFilePlaceholder'))}" value="${esc(state.composerTarget)}" />
+          <input class="lc-input" style="max-width:240px" id="lc-output-file" placeholder="${esc(t(state.lang, 'optionalOutputPlaceholder'))}" value="${esc(state.composerOutput)}" />
+          <label class="lc-toggle"><input type="checkbox" id="lc-opt-overwrite" ${state.composerOverwrite ? 'checked' : ''} /> ${esc(t(state.lang, 'overwrite'))}</label>
+          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>${esc(t(state.lang, 'generateTests'))}</button>
         </div>
       </div>
     `;
@@ -455,8 +721,8 @@ function renderComposer(state: AppState): string {
       <div class="lc-composer">
         ${renderModeTip(state, mode)}
         <div class="lc-row">
-          <input class="lc-input lc-row-grow" id="lc-log-file" placeholder="/path/to/error.log" value="${esc(state.composerLogFile)}" />
-          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Diagnose &amp; Fix</button>
+          <input class="lc-input lc-row-grow" id="lc-log-file" placeholder="${esc(t(state.lang, 'logFilePlaceholder'))}" value="${esc(state.composerLogFile)}" />
+          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>${esc(t(state.lang, 'diagnoseFix'))}</button>
         </div>
       </div>
     `;
@@ -466,12 +732,12 @@ function renderComposer(state: AppState): string {
     <div class="lc-composer">
       ${renderModeTip(state, mode)}
       <div class="lc-row">
-        <input class="lc-input lc-row-grow" id="lc-explicit-files" placeholder="Explicit files (comma-separated, optional)" value="${esc(state.composerFiles)}" />
-        <input class="lc-input" style="max-width:240px" id="lc-spec-path" placeholder="Optional spec .md" value="${esc(state.composerSpec)}" />
+        <input class="lc-input lc-row-grow" id="lc-explicit-files" placeholder="${esc(t(state.lang, 'explicitFilesPlaceholder'))}" value="${esc(state.composerFiles)}" />
+        <input class="lc-input" style="max-width:240px" id="lc-spec-path" placeholder="${esc(t(state.lang, 'optionalSpecPlaceholder'))}" value="${esc(state.composerSpec)}" />
       </div>
       <div class="lc-row">
-        <textarea class="lc-textarea lc-row-grow" rows="2" id="lc-task-input" placeholder="Describe a scoped task (Ctrl/Cmd + Enter to run)...">${esc(state.composerTask)}</textarea>
-        <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Run</button>
+        <textarea class="lc-textarea lc-row-grow" rows="2" id="lc-task-input" placeholder="${esc(t(state.lang, 'taskPlaceholder'))}">${esc(state.composerTask)}</textarea>
+        <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>${esc(t(state.lang, 'run'))}</button>
       </div>
     </div>
   `;
@@ -670,8 +936,9 @@ function renderModelsModal(state: AppState): string {
 function renderFolderModal(state: AppState): string {
   const fm = state.folderModal;
   if (!fm?.open) return '';
+  const lang = state.lang;
 
-  const title = fm.purpose === 'plan' ? 'Choose Plan Folder' : 'Choose Project Folder';
+  const title = fm.purpose === 'plan' ? t(lang, 'choosePlanFolder') : t(lang, 'chooseProjectFolder');
   const chips = fm.quickRoots
     .map((r) => {
       const icon = r.kind === 'recent' ? '🕒' : r.kind === 'home' ? '⌂' : '📁';
@@ -682,7 +949,7 @@ function renderFolderModal(state: AppState): string {
   const highlightRow =
     fm.hasPlansDir && fm.plansDirPath
       ? `<button class="lc-folder-row-highlight" data-action="browse-dir" data-path="${esc(fm.plansDirPath)}">
-          <span>📂 Open <strong>${esc(repoLabel(fm.plansDirPath))}/</strong> directly</span>
+          <span>📂 ${esc(t(lang, 'openDirDirectly', { dir: repoLabel(fm.plansDirPath) }))}</span>
           <span class="lc-pill ok">${fm.planCount} plan${fm.planCount === 1 ? '' : 's'}</span>
         </button>`
       : '';
@@ -703,51 +970,51 @@ function renderFolderModal(state: AppState): string {
             <span class="lc-folder-name">${esc(entry.name)}</span>
             <span class="lc-folder-badges">${badges}</span>
           </button>
-          <button class="lc-btn lc-btn-sm" data-action="pick-folder" data-path="${esc(entry.path)}">Select</button>
+          <button class="lc-btn lc-btn-sm" data-action="pick-folder" data-path="${esc(entry.path)}">${esc(t(lang, 'select'))}</button>
         </div>
       `;
     })
     .join('');
 
-  let footerSummary = `Folder: ${repoLabel(fm.currentDir)}`;
+  let footerSummary = repoLabel(fm.currentDir);
   if (fm.planCount > 0) {
     const repoSuffix = fm.detectedRepoRoot ? ` · repo: ${repoLabel(fm.detectedRepoRoot)}` : '';
-    footerSummary = `✓ ${fm.planCount} plan${fm.planCount === 1 ? '' : 's'} found${repoSuffix}`;
+    footerSummary = `✓ ${t(lang, 'plansFound', { n: fm.planCount })}${repoSuffix}`;
   } else if (fm.isGitRepo) {
-    footerSummary = '✓ Git repo ready';
+    footerSummary = `✓ ${t(lang, 'gitRepoReady')}`;
   } else if (fm.detectedRepoRoot) {
-    footerSummary = `Inside repo: ${repoLabel(fm.detectedRepoRoot)}`;
+    footerSummary = t(lang, 'insideRepo', { repo: repoLabel(fm.detectedRepoRoot) });
   }
 
   return `
     <div class="lc-modal-backdrop" data-action="close-folder-modal">
       <div class="lc-modal lc-folder-modal" data-stop="1">
         <div class="lc-modal-head">
-          <strong>${title}</strong>
+          <strong>${esc(title)}</strong>
           <button class="lc-btn lc-btn-sm" data-action="close-folder-modal">✕</button>
         </div>
         <div class="lc-modal-body lc-folder-body">
           ${chips ? `<div class="lc-folder-chips">${chips}</div>` : ''}
           <div class="lc-row">
-            <button class="lc-btn lc-btn-sm" data-action="browse-up" ${fm.parentDir ? '' : 'disabled'}>↑ Up</button>
+            <button class="lc-btn lc-btn-sm" data-action="browse-up" ${fm.parentDir ? '' : 'disabled'}>${esc(t(lang, 'up'))}</button>
             <input class="lc-input lc-row-grow" id="lc-folder-path-input" value="${esc(fm.pathDraft)}" placeholder="/path/to/folder" />
-            <button class="lc-btn lc-btn-sm" data-action="browse-go">Go</button>
+            <button class="lc-btn lc-btn-sm" data-action="browse-go">${esc(t(lang, 'go'))}</button>
           </div>
           ${fm.error ? `<div class="lc-folder-error">${esc(fm.error)}</div>` : ''}
           <div class="lc-folder-list">
             ${highlightRow}
             ${
               fm.loading
-                ? '<div class="lc-folder-empty">Loading folders…</div>'
-                : entryRows || '<div class="lc-folder-empty">No subfolders here.</div>'
+                ? `<div class="lc-folder-empty">${esc(t(lang, 'loadingFolders'))}</div>`
+                : entryRows || `<div class="lc-folder-empty">${esc(t(lang, 'noSubfolders'))}</div>`
             }
           </div>
         </div>
         <div class="lc-modal-foot">
           <span class="lc-folder-summary" title="${esc(fm.currentDir)}">${esc(footerSummary)}</span>
           <div class="lc-row" style="gap:6px">
-            <button class="lc-btn lc-btn-sm" data-action="close-folder-modal">Cancel</button>
-            <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="pick-folder" data-path="${esc(fm.currentDir)}" ${fm.currentDir ? '' : 'disabled'}>Use This Folder</button>
+            <button class="lc-btn lc-btn-sm" data-action="close-folder-modal">${esc(t(lang, 'cancel'))}</button>
+            <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="pick-folder" data-path="${esc(fm.currentDir)}" ${fm.currentDir ? '' : 'disabled'}>${esc(t(lang, 'useThisFolder'))}</button>
           </div>
         </div>
       </div>

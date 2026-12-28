@@ -7,6 +7,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { JobManager } from '../src/job-manager.mjs';
 import { classifyModelTag, recommendModelsFromInstalled } from '../src/model-catalog.mjs';
+import { applyProgressEvent, createInitialProgress } from '../src/progress-tracker.mjs';
 import { SessionStore } from '../src/session-store.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -131,7 +132,15 @@ test('JobManager runs asynchronously, pauses for approval, approves, and cancels
     const reloaded = await store.getSession(s1.id);
     assert.equal(reloaded.activeJob, null);
     assert.equal(reloaded.lastStatus, 'completed');
-    assert.ok(reloaded.messages.some((m) => m.kind === 'report'));
+    const reportMsg = reloaded.messages.find((m) => m.kind === 'report');
+    assert.ok(reportMsg);
+    assert.ok(reportMsg.payload.progress, 'report should persist completed progress summary');
+    assert.ok(reportMsg.payload.progress.finishedAt);
+    assert.equal(reportMsg.payload.progress.steps[0].status, 'committed');
+    assert.equal(reportMsg.payload.progress.review.status, 'done');
+    assert.equal(done.progress.prep.discover, 'done');
+    assert.equal(done.progress.prep.plan, 'done');
+    assert.ok(done.progress.activity.length >= 4);
 
     // 2. Cancel while awaiting approval
     const repoDir2 = await initTempGitRepo(tmpDir, 'job-repo-cancel', {
@@ -176,4 +185,65 @@ test('model-catalog classifies diverse user models and suggests optimal roles', 
   assert.equal(minimal.suggested.codeModel, 'llama3.2:3b');
   assert.equal(minimal.suggested.verifyModel, 'llama3.2:3b');
   assert.ok(minimal.missingTips.length >= 1);
+});
+
+test('progress-tracker tracks plan-dir phases, steps, retries, review, and ignores heartbeat overwrites', () => {
+  const prog = createInitialProgress({ mode: 'plan-dir', startedAt: '2026-12-28T10:00:00.000Z', summary: 'Run plan' });
+
+  applyProgressEvent(prog, {
+    stage: 'plan_dir_loaded',
+    planName: 'Cronista Plan',
+    phases: [
+      { id: '01-setup', index: 1, fileName: '01-setup.md', task: 'Setup module' },
+      { id: '02-parser', index: 2, fileName: '02-parser.md', task: 'Add parser' },
+    ],
+    ts: '2026-12-28T10:00:01.000Z',
+  });
+  assert.equal(prog.phases.length, 2);
+  applyProgressEvent(prog, { stage: 'branch_ready', branch: 'local-coder/cronista', ts: '2026-12-28T10:00:02.000Z' });
+  applyProgressEvent(prog, { stage: 'phase_start', phaseId: '01-setup', phaseIndex: 1, totalPhases: 2, ts: '2026-12-28T10:00:03.000Z' });
+  applyProgressEvent(prog, {
+    stage: 'plan_done',
+    phaseId: '01-setup',
+    plan: { steps: [{ id: 1, description: 'Write helper', files: ['src/h.mjs'] }] },
+    ts: '2026-12-28T10:00:05.000Z',
+  });
+  applyProgressEvent(prog, {
+    stage: 'step_attempt_start',
+    phaseId: '01-setup',
+    stepId: 1,
+    attempt: 1,
+    model: 'qwen2.5-coder:7b',
+    role: 'code',
+    ts: '2026-12-28T10:00:06.000Z',
+  });
+
+  const beforeTotal = prog.totalEvents;
+  applyProgressEvent(prog, { stage: 'progress', message: 'generating token 42', ts: '2026-12-28T10:00:07.000Z' });
+  assert.equal(prog.currentStage, 'step_attempt_start', 'Heartbeat must not overwrite currentStage');
+  assert.equal(prog.lastHeartbeatAt, '2026-12-28T10:00:07.000Z');
+  assert.equal(prog.totalEvents, beforeTotal, 'Heartbeat must not flood activity log');
+
+  applyProgressEvent(prog, { stage: 'patch_apply_start', phaseId: '01-setup', stepId: 1, ts: '2026-12-28T10:00:08.000Z' });
+  assert.equal(prog.phases[0].steps[0].substage, 'patch');
+  applyProgressEvent(prog, { stage: 'verify_start', phaseId: '01-setup', stepId: 1, command: 'node --test', ts: '2026-12-28T10:00:09.000Z' });
+  assert.equal(prog.phases[0].steps[0].substage, 'verify');
+  applyProgressEvent(prog, { stage: 'step_attempt_failed', phaseId: '01-setup', stepId: 1, error: 'AssertionError', ts: '2026-12-28T10:00:10.000Z' });
+  assert.equal(prog.phases[0].steps[0].substage, 'retry');
+  applyProgressEvent(prog, { stage: 'commit_start', phaseId: '01-setup', stepId: 1, ts: '2026-12-28T10:00:11.000Z' });
+  applyProgressEvent(prog, { stage: 'step_committed', phaseId: '01-setup', stepId: 1, sha: 'abcdef123', touchedFiles: ['src/h.mjs'], ts: '2026-12-28T10:00:12.000Z' });
+  applyProgressEvent(prog, { stage: 'phase_done', phaseId: '01-setup', status: 'completed', durationMs: 9000, ts: '2026-12-28T10:00:12.000Z' });
+  applyProgressEvent(prog, { stage: 'phase_start', phaseId: '02-parser', phaseIndex: 2, totalPhases: 2, ts: '2026-12-28T10:00:13.000Z' });
+  applyProgressEvent(prog, { stage: 'phase_done', phaseId: '02-parser', status: 'failed', error: 'Boom', ts: '2026-12-28T10:00:14.000Z' });
+  applyProgressEvent(prog, { stage: 'review_start', model: 'qwen2.5-coder:14b', ts: '2026-12-28T10:00:15.000Z' });
+  applyProgressEvent(prog, { stage: 'review_done', risk: 'low', ts: '2026-12-28T10:00:16.000Z' });
+  applyProgressEvent(prog, { stage: 'job_finished', status: 'partial', ts: '2026-12-28T10:00:17.000Z' });
+
+  assert.equal(prog.phases[0].status, 'completed');
+  assert.equal(prog.phases[0].durationMs, 9000);
+  assert.equal(prog.phases[0].steps[0].sha, 'abcdef123');
+  assert.equal(prog.phases[1].status, 'failed');
+  assert.equal(prog.phases[1].error, 'Boom');
+  assert.equal(prog.review.risk, 'low');
+  assert.equal(prog.finishedAt, '2026-12-28T10:00:17.000Z');
 });

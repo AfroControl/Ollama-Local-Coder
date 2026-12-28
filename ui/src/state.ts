@@ -1,3 +1,4 @@
+import { loadSavedLang, type UiLang } from './i18n.ts';
 import type { HostCapabilities } from './transport.ts';
 
 export type CoderMode = 'run' | 'plan-dir' | 'test' | 'fix';
@@ -128,8 +129,12 @@ export interface AppState {
   activeJobId: string | null;
   activeJobStatus: string | null;
   activeJobCursor: number;
+  activeStartedAt: string;
+  activeProgress: any | null;
+  activityLogOpen: boolean;
   liveEvents: any[];
   pendingPlan: any;
+  lang: UiLang;
   composerTask: string;
   composerFiles: string;
   composerSpec: string;
@@ -174,8 +179,12 @@ export function createInitialState(capabilities: HostCapabilities): AppState {
     activeJobId: null,
     activeJobStatus: null,
     activeJobCursor: 0,
+    activeStartedAt: '',
+    activeProgress: null,
+    activityLogOpen: false,
     liveEvents: [],
     pendingPlan: null,
+    lang: loadSavedLang(),
     composerTask: '',
     composerFiles: '',
     composerSpec: '',
