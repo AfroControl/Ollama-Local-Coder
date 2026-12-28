@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 640" width="1120" height="640" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <!-- Window frame -->
+  <rect width="1120" height="640" rx="14" fill="#14161a" stroke="#2f3542" stroke-width="2"/>
+
+  <!-- Left Sidebar -->
+  <rect x="1" y="1" width="305" height="638" rx="13" fill="#1c1f26"/>
+  <rect x="305" y="1" width="1" height="638" fill="#2f3542"/>
+
+  <!-- Brand row -->
+  <text x="18" y="34" fill="#eef1f6" font-size="16" font-weight="700">Local Coder</text>
+  <rect x="148" y="16" width="60" height="26" rx="6" fill="#252933" stroke="#2f3542"/>
+  <text x="178" y="33" fill="#eef1f6" font-size="11.5" text-anchor="middle">? Guide</text>
+  <rect x="214" y="16" width="78" height="26" rx="6" fill="#2563eb"/>
+  <text x="253" y="33" fill="#ffffff" font-size="11.5" font-weight="600" text-anchor="middle">+ New Sheet</text>
+
+  <!-- Search + Tabs -->
+  <rect x="14" y="54" width="278" height="30" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="26" y="73" fill="#7a8496" font-size="12">Search sheets...</text>
+  <rect x="14" y="92" width="136" height="26" rx="6" fill="#252933" stroke="#2f3542"/>
+  <text x="82" y="109" fill="#eef1f6" font-size="11.5" font-weight="600" text-anchor="middle">Active</text>
+  <rect x="156" y="92" width="136" height="26" rx="6" fill="transparent" stroke="#2f3542"/>
+  <text x="224" y="109" fill="#a8b0bf" font-size="11.5" text-anchor="middle">Archived</text>
+  <line x1="0" y1="128" x2="305" y2="128" stroke="#2f3542"/>
+
+  <!-- Sheet 1 (active) -->
+  <rect x="12" y="140" width="282" height="104" rx="10" fill="#252933" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="26" y="166" fill="#eef1f6" font-size="14" font-weight="600">Auth Timeout Fix</text>
+  <text x="26" y="188" fill="#a8b0bf" font-size="11.5">my-app · auth-timeout · 6 msgs</text>
+  <rect x="206" y="174" width="76" height="20" rx="10" fill="rgba(251,191,36,0.18)"/>
+  <text x="244" y="188" fill="#fbbf24" font-size="10.5" text-anchor="middle">awaiting</text>
+  <rect x="26" y="206" width="28" height="24" rx="6" fill="#1c1f26" stroke="#2f3542"/>
+  <text x="40" y="222" fill="#a8b0bf" font-size="11" text-anchor="middle">✎</text>
+  <rect x="60" y="206" width="28" height="24" rx="6" fill="#1c1f26" stroke="#2f3542"/>
+  <text x="74" y="222" fill="#a8b0bf" font-size="11" text-anchor="middle">📌</text>
+  <rect x="94" y="206" width="28" height="24" rx="6" fill="#1c1f26" stroke="#2f3542"/>
+  <text x="108" y="222" fill="#a8b0bf" font-size="11" text-anchor="middle">🗄</text>
+  <rect x="128" y="206" width="28" height="24" rx="6" fill="#1c1f26" stroke="#2f3542"/>
+  <text x="142" y="222" fill="#a8b0bf" font-size="11" text-anchor="middle">🗑</text>
+
+  <!-- Sheet 2 -->
+  <rect x="12" y="256" width="282" height="96" rx="10" fill="#14161a" stroke="#2f3542"/>
+  <text x="26" y="282" fill="#eef1f6" font-size="14" font-weight="600">N-Phase Migration</text>
+  <text x="26" y="304" fill="#a8b0bf" font-size="11.5">api-service · phase-mig · 11 msgs</text>
+  <rect x="206" y="290" width="76" height="20" rx="10" fill="rgba(52,211,153,0.16)"/>
+  <text x="244" y="304" fill="#34d399" font-size="10.5" text-anchor="middle">completed</text>
+  <rect x="26" y="320" width="28" height="22" rx="6" fill="#1c1f26" stroke="#2f3542"/>
+  <text x="40" y="335" fill="#7a8496" font-size="10.5" text-anchor="middle">✎</text>
+  <rect x="60" y="320" width="28" height="22" rx="6" fill="#1c1f26" stroke="#2f3542"/>
+  <text x="74" y="335" fill="#7a8496" font-size="10.5" text-anchor="middle">📌</text>
+
+  <!-- Sheet 3 -->
+  <rect x="12" y="364" width="282" height="90" rx="10" fill="#14161a" stroke="#2f3542"/>
+  <text x="26" y="390" fill="#eef1f6" font-size="14" font-weight="600">Parser Unit Tests</text>
+  <text x="26" y="412" fill="#a8b0bf" font-size="11.5">my-app · tests-parser · 4 msgs</text>
+  <rect x="206" y="398" width="76" height="20" rx="10" fill="rgba(52,211,153,0.16)"/>
+  <text x="244" y="412" fill="#34d399" font-size="10.5" text-anchor="middle">completed</text>
+
+  <!-- Main Topbar -->
+  <rect x="306" y="1" width="813" height="84" rx="12" fill="#1c1f26"/>
+  <line x1="306" y1="85" x2="1120" y2="85" stroke="#2f3542"/>
+
+  <rect x="322" y="14" width="320" height="28" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="334" y="32" fill="#eef1f6" font-size="12" font-family="ui-monospace, monospace">/workspace/my-app</text>
+  <rect x="650" y="14" width="54" height="28" rx="7" fill="#252933" stroke="#2f3542"/>
+  <text x="677" y="32" fill="#eef1f6" font-size="11.5" text-anchor="middle">Load</text>
+  <rect x="712" y="17" width="88" height="22" rx="11" fill="rgba(52,211,153,0.16)"/>
+  <text x="756" y="32" fill="#34d399" font-size="11" text-anchor="middle">main (clean)</text>
+  <rect x="808" y="14" width="80" height="28" rx="7" fill="#252933" stroke="#2f3542"/>
+  <text x="848" y="32" fill="#eef1f6" font-size="11.5" text-anchor="middle">⚙ Models</text>
+  <rect x="896" y="17" width="128" height="22" rx="11" fill="rgba(52,211,153,0.16)"/>
+  <text x="960" y="32" fill="#34d399" font-size="11" text-anchor="middle">Ollama OK · 7B/14B</text>
+  <rect x="1032" y="14" width="72" height="28" rx="7" fill="#252933" stroke="#2f3542"/>
+  <text x="1068" y="32" fill="#eef1f6" font-size="11.5" text-anchor="middle">View Diff</text>
+
+  <!-- Mode bar -->
+  <rect x="322" y="50" width="286" height="26" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="352" y="67" fill="#a8b0bf" font-size="11.5" text-anchor="middle">Run</text>
+  <rect x="382" y="50" width="78" height="26" fill="#2563eb"/>
+  <text x="421" y="67" fill="#ffffff" font-size="11.5" font-weight="600" text-anchor="middle">Plan Dir</text>
+  <text x="502" y="67" fill="#a8b0bf" font-size="11.5" text-anchor="middle">Tests (14B)</text>
+  <text x="576" y="67" fill="#a8b0bf" font-size="11.5" text-anchor="middle">Fix Log</text>
+
+  <rect x="618" y="50" width="196" height="26" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="630" y="67" fill="#a8b0bf" font-size="11.5" font-family="ui-monospace, monospace">node --test</text>
+  <text x="832" y="67" fill="#a8b0bf" font-size="11.5">☐ Dry Run</text>
+  <text x="908" y="67" fill="#a8b0bf" font-size="11.5">☐ Web</text>
+  <text x="966" y="67" fill="#a8b0bf" font-size="11.5">☐ Auto-approve</text>
+
+  <!-- Timeline -->
+  <!-- User prompt bubble -->
+  <rect x="590" y="104" width="510" height="54" rx="10" fill="rgba(37,99,235,0.16)" stroke="rgba(96,165,250,0.4)"/>
+  <text x="608" y="123" fill="#60a5fa" font-size="11" font-weight="700">You</text>
+  <text x="1082" y="123" fill="#a8b0bf" font-size="10.5" text-anchor="end">09:42</text>
+  <text x="608" y="143" fill="#eef1f6" font-size="12.5">Run plan: Auth Timeout Fix (phases 01–03 on one branch)</text>
+
+  <!-- Proposed Plan card -->
+  <rect x="326" y="172" width="774" height="162" rx="10" fill="rgba(251,191,36,0.11)" stroke="#fbbf24" stroke-width="1.4"/>
+  <text x="344" y="196" fill="#fbbf24" font-size="12" font-weight="700">Proposed Plan (14B)</text>
+  <rect x="1018" y="182" width="66" height="20" rx="10" fill="rgba(251,191,36,0.2)"/>
+  <text x="1051" y="196" fill="#fbbf24" font-size="10.5" text-anchor="middle">pending</text>
+  <text x="344" y="218" fill="#eef1f6" font-size="12.5">Add strict timeout guard and retry cap to HttpClient without breaking callers.</text>
+  <text x="344" y="238" fill="#a8b0bf" font-size="11.5">Verify: <tspan font-family="ui-monospace, monospace" fill="#eef1f6">node --test tests/http.test.mjs</tspan></text>
+  <text x="358" y="260" fill="#eef1f6" font-size="12">1. [edit] Validate timeoutMs bounds in constructor (src/http-client.mjs)</text>
+  <text x="358" y="279" fill="#eef1f6" font-size="12">2. [edit] Cap retry loop on AbortError (src/http-client.mjs)</text>
+  <rect x="344" y="294" width="186" height="28" rx="7" fill="rgba(52,211,153,0.18)" stroke="#34d399"/>
+  <text x="437" y="312" fill="#34d399" font-size="12" font-weight="600" text-anchor="middle">Approve &amp; Create Branch</text>
+  <rect x="540" y="294" width="76" height="28" rx="7" fill="rgba(248,113,113,0.16)" stroke="#f87171"/>
+  <text x="578" y="312" fill="#f87171" font-size="12" text-anchor="middle">Cancel</text>
+
+  <!-- Final Review result card -->
+  <rect x="326" y="348" width="774" height="72" rx="10" fill="#1c1f26" stroke="#2f3542"/>
+  <text x="344" y="372" fill="#eef1f6" font-size="12" font-weight="700">Result (plan-dir)</text>
+  <rect x="1008" y="358" width="76" height="20" rx="10" fill="rgba(52,211,153,0.16)"/>
+  <text x="1046" y="372" fill="#34d399" font-size="10.5" text-anchor="middle">completed</text>
+  <text x="344" y="394" fill="#a8b0bf" font-size="11.5">Branch: <tspan fill="#eef1f6" font-family="ui-monospace, monospace">local-coder/auth-timeout-fix-20261228</tspan>  ·  14B Review: <tspan fill="#34d399" font-weight="600">low risk</tspan> — Minimal, clean patch.</text>
+  <text x="344" y="411" fill="#7a8496" font-size="11">All phases verified · main untouched · zero cloud tokens used</text>
+
+  <!-- Bottom Composer (Plan Dir) -->
+  <rect x="306" y="436" width="813" height="203" rx="12" fill="#1c1f26"/>
+  <line x1="306" y1="436" x2="1120" y2="436" stroke="#2f3542"/>
+
+  <!-- Tip bar -->
+  <rect x="322" y="448" width="782" height="28" rx="7" fill="rgba(59,130,246,0.12)" stroke="rgba(96,165,250,0.35)"/>
+  <text x="334" y="466" fill="#a8b0bf" font-size="11">💡 Tip (Plan Dir): split large plans into N short .md files inside local-plans/. Use "From phase N" to resume.</text>
+  <text x="1042" y="466" fill="#60a5fa" font-size="11">GitHub ↗</text>
+
+  <!-- Plan selector row -->
+  <rect x="322" y="484" width="440" height="28" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="334" y="502" fill="#eef1f6" font-size="12">Auth Timeout Fix (3 phases)</text>
+  <rect x="770" y="484" width="166" height="28" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="782" y="502" fill="#eef1f6" font-size="11.5">From phase 1</text>
+  <rect x="944" y="484" width="72" height="28" rx="7" fill="#252933" stroke="#2f3542"/>
+  <text x="980" y="502" fill="#eef1f6" font-size="11.5" text-anchor="middle">Refresh</text>
+  <rect x="1024" y="484" width="80" height="28" rx="7" fill="#252933" stroke="#2f3542"/>
+  <text x="1064" y="502" fill="#eef1f6" font-size="11.5" text-anchor="middle">+ New plan</text>
+
+  <!-- Phase list -->
+  <rect x="322" y="520" width="782" height="72" rx="8" fill="#14161a" stroke="#2f3542"/>
+  <text x="336" y="540" fill="#eef1f6" font-size="11.5">☑ <tspan font-weight="600">1. 01-validation.md</tspan> — Validate timeoutMs bounds in HttpClient</text>
+  <text x="336" y="560" fill="#eef1f6" font-size="11.5">☑ <tspan font-weight="600">2. 02-retry-cap.md</tspan> — Cap retries on AbortError without leaking timers</text>
+  <text x="336" y="580" fill="#eef1f6" font-size="11.5">☑ <tspan font-weight="600">3. 03-unit-tests.md</tspan> — Cover edge cases with node --test</text>
+
+  <!-- Run Plan button -->
+  <text x="322" y="616" fill="#a8b0bf" font-size="11.5">☐ Continue if a phase fails</text>
+  <rect x="1008" y="598" width="96" height="28" rx="7" fill="#2563eb"/>
+  <text x="1056" y="616" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">Run Plan</text>
+</svg>

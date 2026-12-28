@@ -113,13 +113,24 @@ test('MCP App server implements SEP-1865 resources, entrypoints, app-only visibi
     });
     assert.equal(exp.isError ?? false, false);
     assert.equal(exp.structuredContent.phaseCount, 2);
+    assert.ok(exp.structuredContent.planDir.includes(`${path.sep}local-plans${path.sep}`), 'Expected default export under local-plans/');
+
+    // Also verify backwards-compatible scanning of legacy "planes ollama local/" folders
+    const legacyPlanDir = path.join(repoDir, 'planes ollama local', 'Legacy Plan');
+    await fs.mkdir(legacyPlanDir, { recursive: true });
+    await fs.writeFile(
+      path.join(legacyPlanDir, '01-legacy.md'),
+      '---\ntask: Legacy phase\nfiles: [src/a.mjs]\nverify: node --test\n---\n# Legacy\n',
+      'utf8'
+    );
 
     const scan = await client.request('tools/call', {
       name: 'app_scan_plans',
       arguments: { repo_dir: repoDir },
     });
-    assert.equal(scan.structuredContent.plans.length, 1);
-    assert.equal(scan.structuredContent.plans[0].phaseCount, 2);
+    assert.equal(scan.structuredContent.plans.length, 2);
+    assert.ok(scan.structuredContent.plans.some((p) => p.planName === 'Cloud Handoff Plan'));
+    assert.ok(scan.structuredContent.plans.some((p) => p.planName === 'Legacy Plan'));
 
     // Session lifecycle
     const created = await client.request('tools/call', {

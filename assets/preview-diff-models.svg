@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 460" width="1120" height="460" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <rect width="1120" height="460" rx="14" fill="#14161a" stroke="#2f3542" stroke-width="2"/>
+
+  <!-- Left panel: View Diff -->
+  <rect x="20" y="20" width="530" height="420" rx="11" fill="#1c1f26" stroke="#2f3542"/>
+  <line x1="20" y1="62" x2="550" y2="62" stroke="#2f3542"/>
+  <text x="38" y="46" fill="#eef1f6" font-size="14" font-weight="700">Git Diff — local-coder/auth-timeout-fix</text>
+  <rect x="478" y="29" width="54" height="24" rx="6" fill="#252933" stroke="#2f3542"/>
+  <text x="505" y="45" fill="#eef1f6" font-size="11" text-anchor="middle">Close</text>
+
+  <rect x="38" y="78" width="494" height="58" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="52" y="100" fill="#a8b0bf" font-size="11.5" font-family="ui-monospace, monospace">src/http-client.mjs     | 8 ++++++--</text>
+  <text x="52" y="120" fill="#a8b0bf" font-size="11.5" font-family="ui-monospace, monospace">tests/http.test.mjs     | 14 ++++++++++++++</text>
+
+  <rect x="38" y="148" width="494" height="270" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="52" y="172" fill="#7a8496" font-size="11.5" font-family="ui-monospace, monospace">--- a/src/http-client.mjs</text>
+  <text x="52" y="191" fill="#7a8496" font-size="11.5" font-family="ui-monospace, monospace">+++ b/src/http-client.mjs</text>
+  <text x="52" y="210" fill="#60a5fa" font-size="11.5" font-family="ui-monospace, monospace">@@ -12,6 +12,12 @@ export class HttpClient {</text>
+  <text x="52" y="232" fill="#a8b0bf" font-size="11.5" font-family="ui-monospace, monospace">  constructor(timeoutMs = 10000) {</text>
+  <text x="52" y="252" fill="#f87171" font-size="11.5" font-family="ui-monospace, monospace">-   this.timeoutMs = timeoutMs;</text>
+  <text x="52" y="272" fill="#34d399" font-size="11.5" font-family="ui-monospace, monospace">+   if (!Number.isFinite(timeoutMs) || timeoutMs &lt;= 0) {</text>
+  <text x="52" y="292" fill="#34d399" font-size="11.5" font-family="ui-monospace, monospace">+     throw new RangeError('timeoutMs must be &gt; 0');</text>
+  <text x="52" y="312" fill="#34d399" font-size="11.5" font-family="ui-monospace, monospace">+   }</text>
+  <text x="52" y="332" fill="#34d399" font-size="11.5" font-family="ui-monospace, monospace">+   this.timeoutMs = Math.min(timeoutMs, 120000);</text>
+  <text x="52" y="352" fill="#a8b0bf" font-size="11.5" font-family="ui-monospace, monospace">  }</text>
+  <text x="52" y="388" fill="#34d399" font-size="11">✓ Atomic SEARCH/REPLACE match · ✓ main branch untouched</text>
+
+  <!-- Right panel: Models Catalog -->
+  <rect x="570" y="20" width="530" height="420" rx="11" fill="#1c1f26" stroke="#2f3542"/>
+  <line x1="570" y1="62" x2="1100" y2="62" stroke="#2f3542"/>
+  <text x="588" y="46" fill="#eef1f6" font-size="14" font-weight="700">⚙ Local Models (Ollama)</text>
+  <rect x="1028" y="29" width="54" height="24" rx="6" fill="#252933" stroke="#2f3542"/>
+  <text x="1055" y="45" fill="#eef1f6" font-size="11" text-anchor="middle">Close</text>
+
+  <text x="588" y="88" fill="#eef1f6" font-size="11.5" font-weight="600">Fast Editor</text>
+  <rect x="588" y="96" width="234" height="28" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="600" y="114" fill="#eef1f6" font-size="11.5">qwen2.5-coder:7b</text>
+
+  <text x="836" y="88" fill="#eef1f6" font-size="11.5" font-weight="600">Architect / Reviewer</text>
+  <rect x="836" y="96" width="246" height="28" rx="7" fill="#14161a" stroke="#2f3542"/>
+  <text x="848" y="114" fill="#eef1f6" font-size="11.5">qwen2.5-coder:14b</text>
+
+  <rect x="588" y="136" width="122" height="28" rx="7" fill="#2563eb"/>
+  <text x="649" y="154" fill="#ffffff" font-size="11.5" font-weight="600" text-anchor="middle">Save to Sheet</text>
+  <rect x="720" y="136" width="212" height="28" rx="7" fill="rgba(52,211,153,0.16)" stroke="#34d399"/>
+  <text x="826" y="154" fill="#34d399" font-size="11.5" font-weight="600" text-anchor="middle">Apply Recommended</text>
+
+  <text x="588" y="192" fill="#eef1f6" font-size="12.5" font-weight="700">Installed Ollama Models (auto-classified)</text>
+
+  <!-- Table header -->
+  <rect x="588" y="204" width="494" height="28" fill="#252933" stroke="#2f3542"/>
+  <text x="600" y="222" fill="#eef1f6" font-size="11.5" font-weight="600">Model</text>
+  <text x="776" y="222" fill="#eef1f6" font-size="11.5" font-weight="600">Detected Role</text>
+
+  <!-- Row 1 -->
+  <rect x="588" y="232" width="494" height="42" fill="#14161a" stroke="#2f3542"/>
+  <text x="600" y="257" fill="#eef1f6" font-size="11.5" font-family="ui-monospace, monospace">qwen2.5-coder:7b</text>
+  <rect x="776" y="242" width="102" height="22" rx="11" fill="#252933" stroke="#2f3542"/>
+  <text x="827" y="257" fill="#60a5fa" font-size="10.5" text-anchor="middle">Fast Editor</text>
+
+  <!-- Row 2 -->
+  <rect x="588" y="274" width="494" height="42" fill="#14161a" stroke="#2f3542"/>
+  <text x="600" y="299" fill="#eef1f6" font-size="11.5" font-family="ui-monospace, monospace">qwen2.5-coder:14b</text>
+  <rect x="776" y="284" width="186" height="22" rx="11" fill="#252933" stroke="#2f3542"/>
+  <text x="869" y="299" fill="#fbbf24" font-size="10.5" text-anchor="middle">Architect / Reviewer / Tests</text>
+
+  <!-- Row 3 -->
+  <rect x="588" y="316" width="494" height="42" fill="#14161a" stroke="#2f3542"/>
+  <text x="600" y="341" fill="#eef1f6" font-size="11.5" font-family="ui-monospace, monospace">nomic-embed-text</text>
+  <rect x="776" y="326" width="96" height="22" rx="11" fill="#252933" stroke="#2f3542"/>
+  <text x="824" y="341" fill="#34d399" font-size="10.5" text-anchor="middle">Embeddings</text>
+
+  <!-- Row 4 -->
+  <rect x="588" y="358" width="494" height="42" fill="#14161a" stroke="#2f3542"/>
+  <text x="600" y="383" fill="#eef1f6" font-size="11.5" font-family="ui-monospace, monospace">gemma4:e4b</text>
+  <rect x="776" y="368" width="118" height="22" rx="11" fill="#252933" stroke="#2f3542"/>
+  <text x="835" y="383" fill="#a8b0bf" font-size="10.5" text-anchor="middle">Vision / General</text>
+
+  <text x="588" y="422" fill="#7a8496" font-size="11">Model-agnostic — works with DeepSeek, Codestral, Devstral, Qwen, Gemma &amp; more</text>
+</svg>

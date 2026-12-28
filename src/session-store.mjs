@@ -157,12 +157,12 @@ export class SessionStore {
     });
   }
 
-  async createSession({ title = 'Nueva hoja', repoDir = '', planDir = '', settings = {} } = {}) {
+  async createSession({ title = 'New sheet', repoDir = '', planDir = '', settings = {} } = {}) {
     const id = generateId('ses');
     const now = new Date().toISOString();
     const session = {
       id,
-      title: String(title || 'Nueva hoja').trim().slice(0, 120) || 'Nueva hoja',
+      title: String(title || 'New sheet').trim().slice(0, 120) || 'New sheet',
       createdAt: now,
       updatedAt: now,
       pinned: false,

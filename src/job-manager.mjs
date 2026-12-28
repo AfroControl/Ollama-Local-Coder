@@ -102,13 +102,13 @@ export class JobManager {
 
     const promptSummary =
       job.mode === 'plan-dir'
-        ? `Ejecutar plan: ${params.planDir || session.planDir || ''}${params.startFromPhase ? ` (desde fase ${params.startFromPhase})` : ''}`
+        ? `Run plan: ${params.planDir || session.planDir || ''}${params.startFromPhase ? ` (from phase ${params.startFromPhase})` : ''}`
         : job.mode === 'test'
-          ? `Generar tests (14B): ${params.targetFile || ''}`
+          ? `Generate tests (14B): ${params.targetFile || ''}`
           : job.mode === 'fix'
-            ? `Corregir log: ${params.logFile || ''}`
+            ? `Fix log: ${params.logFile || ''}`
             : job.mode === 'queue'
-              ? `Ejecutar cola: ${params.queueFile || ''}`
+              ? `Run queue: ${params.queueFile || ''}`
               : String(params.task || '').trim();
 
     await this.sessionStore.appendMessage(sessionId, {

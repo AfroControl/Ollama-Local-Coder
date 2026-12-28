@@ -56,17 +56,17 @@ export const APP_TOOL_DEFINITIONS = [
     name: 'coder_export_plan_folder',
     title: 'Export Plan Folder',
     description:
-      'Export an N-phase implementation plan into "planes ollama local/<Plan Name>/01-...md .. NN-...md" so Local Coder can run it locally phase by phase.',
+      'Export an N-phase implementation plan into "local-plans/<Plan Name>/01-...md .. NN-...md" so Local Coder can run it locally phase by phase.',
     inputSchema: {
       type: 'object',
       properties: {
         repo_dir: {
           type: 'string',
-          description: 'Optional repo root directory. When set and base_dir is omitted, writes under <repo_dir>/planes ollama local.',
+          description: 'Optional repo root directory. When set and base_dir is omitted, writes under <repo_dir>/local-plans.',
         },
         base_dir: {
           type: 'string',
-          description: 'Optional base folder path (defaults to <repo_dir>/planes ollama local or "planes ollama local").',
+          description: 'Optional base folder path (defaults to <repo_dir>/local-plans or "local-plans").',
         },
         plan_name: {
           type: 'string',
@@ -191,7 +191,7 @@ export const APP_TOOL_DEFINITIONS = [
   },
   {
     name: 'app_scan_plans',
-    description: 'App-only scan "planes ollama local/" folders and parse their N phases.',
+    description: 'App-only scan "local-plans/" (and legacy "planes ollama local/") folders and parse their N phases.',
     _meta: APP_ONLY_META,
     inputSchema: {
       type: 'object',
@@ -367,10 +367,40 @@ async function scanPlansUnder(baseDir) {
   return { baseDir: resolvedBase, exists: true, plans };
 }
 
+const DEFAULT_PLANS_FOLDER = 'local-plans';
+const LEGACY_PLANS_FOLDER = 'planes ollama local';
+
 function resolvePlansBaseDir({ repo_dir, base_dir }, defaultRepoDir) {
   if (base_dir && String(base_dir).trim()) return path.resolve(String(base_dir).trim());
   const root = repo_dir || defaultRepoDir || process.cwd();
-  return path.join(path.resolve(root), 'planes ollama local');
+  return path.join(path.resolve(root), DEFAULT_PLANS_FOLDER);
+}
+
+async function scanPlansWithLegacy({ repo_dir, base_dir }, defaultRepoDir) {
+  const primary = resolvePlansBaseDir({ repo_dir, base_dir }, defaultRepoDir);
+  if (base_dir && String(base_dir).trim()) {
+    return scanPlansUnder(primary);
+  }
+  const root = repo_dir || defaultRepoDir || process.cwd();
+  const legacy = path.join(path.resolve(root), LEGACY_PLANS_FOLDER);
+  const [primaryInfo, legacyInfo] = await Promise.all([
+    scanPlansUnder(primary),
+    scanPlansUnder(legacy),
+  ]);
+  const seen = new Set();
+  const plans = [];
+  for (const p of [...primaryInfo.plans, ...legacyInfo.plans]) {
+    if (!seen.has(p.planDir)) {
+      seen.add(p.planDir);
+      plans.push(p);
+    }
+  }
+  plans.sort((a, b) => a.planName.localeCompare(b.planName, undefined, { numeric: true, sensitivity: 'base' }));
+  return {
+    baseDir: primaryInfo.baseDir,
+    exists: primaryInfo.exists || legacyInfo.exists,
+    plans,
+  };
 }
 
 export function createAppHandlers({
@@ -436,7 +466,7 @@ export function createAppHandlers({
         probeOllamaStatus(mcpClientFactory, repoDir),
         repoDir ? inspectRepo(repoDir).catch(() => null) : Promise.resolve(null),
       ]);
-      const plansInfo = await scanPlansUnder(resolvePlansBaseDir({ repo_dir: repoDir }, defaultRepoDir));
+      const plansInfo = await scanPlansWithLegacy({ repo_dir: repoDir }, defaultRepoDir);
       const recentRepos = Array.from(
         new Set([repoDir, ...sessions.map((s) => s.repoDir)].filter(Boolean))
       ).slice(0, 12);
@@ -481,7 +511,7 @@ export function createAppHandlers({
 
     async app_create_session(args = {}) {
       const session = await sessionStore.createSession({
-        title: args.title || 'Nueva hoja',
+        title: args.title || 'New sheet',
         repoDir: args.repo_dir || defaultRepoDir || '',
         planDir: args.plan_dir || '',
         settings: args.settings || {},
@@ -510,8 +540,7 @@ export function createAppHandlers({
     },
 
     async app_scan_plans(args = {}) {
-      const baseDir = resolvePlansBaseDir(args, defaultRepoDir);
-      const info = await scanPlansUnder(baseDir);
+      const info = await scanPlansWithLegacy(args, defaultRepoDir);
       return { ok: true, ...info };
     },
 

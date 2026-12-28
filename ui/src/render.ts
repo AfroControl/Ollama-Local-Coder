@@ -10,7 +10,7 @@ function esc(value: unknown): string {
 }
 
 function repoLabel(repoDir: string): string {
-  if (!repoDir) return 'sin repo';
+  if (!repoDir) return 'no repo';
   const parts = repoDir.replace(/\\/g, '/').split('/').filter(Boolean);
   return parts[parts.length - 1] || repoDir;
 }
@@ -55,10 +55,10 @@ function renderSidebar(state: AppState): string {
             ${badge}
           </div>
           <div class="lc-session-actions">
-            <button class="lc-icon-btn" title="Renombrar" data-action="rename-session" data-id="${esc(s.id)}">✎</button>
-            <button class="lc-icon-btn" title="${s.pinned ? 'Desfijar' : 'Fijar'}" data-action="pin-session" data-id="${esc(s.id)}" data-val="${s.pinned ? '0' : '1'}">📌</button>
-            <button class="lc-icon-btn" title="${s.archived ? 'Restaurar' : 'Archivar'}" data-action="archive-session" data-id="${esc(s.id)}" data-val="${s.archived ? '0' : '1'}">${s.archived ? '↩' : '🗄'}</button>
-            <button class="lc-icon-btn" title="Eliminar" data-action="delete-session" data-id="${esc(s.id)}">🗑</button>
+            <button class="lc-icon-btn" title="Rename" data-action="rename-session" data-id="${esc(s.id)}">✎</button>
+            <button class="lc-icon-btn" title="${s.pinned ? 'Unpin' : 'Pin'}" data-action="pin-session" data-id="${esc(s.id)}" data-val="${s.pinned ? '0' : '1'}">📌</button>
+            <button class="lc-icon-btn" title="${s.archived ? 'Restore' : 'Archive'}" data-action="archive-session" data-id="${esc(s.id)}" data-val="${s.archived ? '0' : '1'}">${s.archived ? '↩' : '🗄'}</button>
+            <button class="lc-icon-btn" title="Delete" data-action="delete-session" data-id="${esc(s.id)}">🗑</button>
           </div>
         </div>
       `;
@@ -70,19 +70,19 @@ function renderSidebar(state: AppState): string {
       <div class="lc-brand">
         <span class="lc-brand-title">Local Coder</span>
         <div class="lc-row" style="gap:4px">
-          <button class="lc-btn lc-btn-sm" title="Abrir tutorial paso a paso" data-action="open-guide">? Guía</button>
-          <button class="lc-btn lc-btn-primary lc-btn-sm" title="Crear una nueva hoja de diálogo local" data-action="new-session">+ Nueva Hoja</button>
+          <button class="lc-btn lc-btn-sm" title="Open step-by-step tutorial" data-action="open-guide">? Guide</button>
+          <button class="lc-btn lc-btn-primary lc-btn-sm" title="Create a new local dialogue sheet" data-action="new-session">+ New Sheet</button>
         </div>
       </div>
       <div class="lc-sidebar-controls">
-        <input class="lc-input" id="lc-search" placeholder="Buscar hojas..." value="${esc(state.searchQuery)}" />
+        <input class="lc-input" id="lc-search" placeholder="Search sheets..." value="${esc(state.searchQuery)}" />
         <div class="lc-tabs">
-          <button class="lc-tab ${!state.showArchived ? 'active' : ''}" data-action="tab-active">Activas</button>
-          <button class="lc-tab ${state.showArchived ? 'active' : ''}" data-action="tab-archived">Archivadas</button>
+          <button class="lc-tab ${!state.showArchived ? 'active' : ''}" data-action="tab-active">Active</button>
+          <button class="lc-tab ${state.showArchived ? 'active' : ''}" data-action="tab-archived">Archived</button>
         </div>
       </div>
       <div class="lc-session-list">
-        ${items || '<div style="padding:12px;color:var(--lc-text-3);font-size:12px">No hay hojas en esta vista.</div>'}
+        ${items || '<div style="padding:12px;color:var(--lc-text-3);font-size:12px">No sheets in this view.</div>'}
       </div>
     </aside>
   `;
@@ -98,18 +98,18 @@ function renderTopbar(state: AppState): string {
     ? `Ollama OK · ${activeCode} / ${activeVerify}`
     : 'Ollama offline';
   const gitPill = state.repoState?.isGitRepo
-    ? `<span class="lc-pill ${state.repoState.isDirty ? 'warn' : 'ok'}" title="Estado del árbol de trabajo Git">${esc(state.repoState.branch || 'HEAD')}${state.repoState.isDirty ? ' (dirty)' : ' (clean)'}</span>`
-    : `<span class="lc-pill" title="El directorio actual no es un repositorio Git">sin git</span>`;
+    ? `<span class="lc-pill ${state.repoState.isDirty ? 'warn' : 'ok'}" title="Git working tree status">${esc(state.repoState.branch || 'HEAD')}${state.repoState.isDirty ? ' (dirty)' : ' (clean)'}</span>`
+    : `<span class="lc-pill" title="Current directory is not a Git repository">no git</span>`;
 
   return `
     <header class="lc-topbar">
       <div class="lc-row">
-        <input class="lc-input lc-row-grow" id="lc-repo-input" title="Ruta absoluta del repositorio Git donde trabajará el coder" placeholder="/ruta/al/repositorio" value="${esc(s?.repoDir || state.defaultRepoDir)}" />
-        <button class="lc-btn lc-btn-sm" title="Cargar estado Git y escanear planes en este repositorio" data-action="apply-repo">Cargar</button>
+        <input class="lc-input lc-row-grow" id="lc-repo-input" title="Absolute path to the Git repository Local Coder will work in" placeholder="/path/to/repository" value="${esc(s?.repoDir || state.defaultRepoDir)}" />
+        <button class="lc-btn lc-btn-sm" title="Load Git status and scan plans in this repository" data-action="apply-repo">Load</button>
         ${gitPill}
-        <button class="lc-btn lc-btn-sm" title="Configurar modelos locales de Ollama para esta hoja" data-action="open-models">⚙ Modelos</button>
-        <span class="lc-pill ${ollamaOk ? 'ok' : 'err'}" title="Modelos activos: Editor / Arquitecto">${esc(roleLabel)}</span>
-        <button class="lc-btn lc-btn-sm" title="Ver cambios acumulados en la rama local-coder/*" data-action="open-diff" ${s?.repoDir ? '' : 'disabled'}>Ver Diff</button>
+        <button class="lc-btn lc-btn-sm" title="Configure local Ollama models for this sheet" data-action="open-models">⚙ Models</button>
+        <span class="lc-pill ${ollamaOk ? 'ok' : 'err'}" title="Active models: Fast Editor / Architect">${esc(roleLabel)}</span>
+        <button class="lc-btn lc-btn-sm" title="View accumulated changes on the local-coder/* branch" data-action="open-diff" ${s?.repoDir ? '' : 'disabled'}>View Diff</button>
       </div>
       <div class="lc-row">
         <div class="lc-mode-bar">
@@ -117,22 +117,22 @@ function renderTopbar(state: AppState): string {
             .map((m) => {
               const title =
                 m === 'run'
-                  ? 'Tarea puntual acotada (1–3 archivos)'
+                  ? 'Scoped task (1–3 files)'
                   : m === 'plan-dir'
-                    ? 'Ejecutar plan de N fases desde planes ollama local/'
+                    ? 'Run an N-phase plan from local-plans/'
                     : m === 'test'
-                      ? 'Generar y verificar tests unitarios'
-                      : 'Diagnosticar y corregir un error desde un archivo .log';
-              return `<button class="lc-mode-btn ${mode === m ? 'active' : ''}" title="${title}" data-action="set-mode" data-mode="${m}">${m === 'run' ? 'Run' : m === 'plan-dir' ? 'Plan Dir' : m === 'test' ? 'Tests 14B' : 'Fix Log'}</button>`;
+                      ? 'Generate and verify unit tests'
+                      : 'Diagnose and fix an error from a .log file';
+              return `<button class="lc-mode-btn ${mode === m ? 'active' : ''}" title="${title}" data-action="set-mode" data-mode="${m}">${m === 'run' ? 'Run' : m === 'plan-dir' ? 'Plan Dir' : m === 'test' ? 'Tests (14B)' : 'Fix Log'}</button>`;
             })
             .join('')}
         </div>
-        <input class="lc-input" style="max-width:220px" id="lc-verify-input" title="Comando de validación tras cada parche (ej. node --test, ./gradlew test). Si falla 3 veces se revierte el paso." placeholder="Verify cmd (ej. npm test)" value="${esc(s?.settings?.verifyCmd || '')}" />
-        <label class="lc-toggle" title="Simula plan y parches sin crear rama ni modificar archivos"><input type="checkbox" id="lc-opt-dry" ${s?.settings?.dryRun ? 'checked' : ''} /> Dry Run</label>
-        <label class="lc-toggle" title="Busca documentación o errores en Tavily/Brave (requiere API key)"><input type="checkbox" id="lc-opt-web" ${s?.settings?.web ? 'checked' : ''} /> Web</label>
-        <label class="lc-toggle" title="Ejecuta el plan sin pausar para pedir aprobación manual"><input type="checkbox" id="lc-opt-auto" ${s?.settings?.autoApprove ? 'checked' : ''} /> Auto-aprobar</label>
-        ${state.capabilities.canUpdateModelContext && s ? `<button class="lc-btn lc-btn-sm" title="Adjunta el resumen de esta hoja al chat padre" data-action="attach-context">Adjuntar al chat</button>` : ''}
-        ${state.capabilities.canMessage && s ? `<button class="lc-btn lc-btn-sm" title="Envía el resumen de esta hoja al chat padre" data-action="send-to-host">Enviar a chat</button>` : ''}
+        <input class="lc-input" style="max-width:220px" id="lc-verify-input" title="Verification command run after each patch (e.g. node --test, ./gradlew test). Rolls back after 3 failures." placeholder="Verify cmd (e.g. npm test)" value="${esc(s?.settings?.verifyCmd || '')}" />
+        <label class="lc-toggle" title="Simulate plan and patches without creating a branch or editing files"><input type="checkbox" id="lc-opt-dry" ${s?.settings?.dryRun ? 'checked' : ''} /> Dry Run</label>
+        <label class="lc-toggle" title="Search docs/errors via Tavily or Brave Search API (requires API key)"><input type="checkbox" id="lc-opt-web" ${s?.settings?.web ? 'checked' : ''} /> Web</label>
+        <label class="lc-toggle" title="Execute the proposed plan without pausing for manual approval"><input type="checkbox" id="lc-opt-auto" ${s?.settings?.autoApprove ? 'checked' : ''} /> Auto-approve</label>
+        ${state.capabilities.canUpdateModelContext && s ? `<button class="lc-btn lc-btn-sm" title="Attach this sheet summary to the parent chat" data-action="attach-context">Attach to chat</button>` : ''}
+        ${state.capabilities.canMessage && s ? `<button class="lc-btn lc-btn-sm" title="Send this sheet summary to the parent chat" data-action="send-to-host">Send to chat</button>` : ''}
       </div>
     </header>
   `;
@@ -143,7 +143,7 @@ function renderMessage(msg: any, state: AppState): string {
   if (msg.kind === 'prompt') {
     return `
       <div class="lc-msg user">
-        <div class="lc-msg-header"><strong>Tú</strong><span>${esc(ts)}</span></div>
+        <div class="lc-msg-header"><strong>You</strong><span>${esc(ts)}</span></div>
         <div>${esc(msg.text || '')}</div>
       </div>
     `;
@@ -160,15 +160,15 @@ function renderMessage(msg: any, state: AppState): string {
     const isPending = p.approval === 'pending' && state.activeJobStatus === 'awaiting_approval';
     return `
       <div class="lc-msg plan">
-        <div class="lc-msg-header"><strong>Plan propuesto (14B)</strong>${statusPill(p.approval || 'pending')}</div>
+        <div class="lc-msg-header"><strong>Proposed Plan (14B)</strong>${statusPill(p.approval || 'pending')}</div>
         <div>${esc(p.summary || '')}</div>
         ${p.verify_command ? `<div style="font-size:11.5px;margin-top:4px"><strong>Verify:</strong> <code>${esc(p.verify_command)}</code></div>` : ''}
         <ol class="lc-plan-steps">${stepsHtml}</ol>
         ${
           isPending
             ? `<div class="lc-row">
-                <button class="lc-btn lc-btn-ok" data-action="approve-plan" data-job="${esc(p.jobId || state.activeJobId)}">Aprobar y crear rama</button>
-                <button class="lc-btn lc-btn-danger" data-action="reject-plan" data-job="${esc(p.jobId || state.activeJobId)}">Cancelar</button>
+                <button class="lc-btn lc-btn-ok" data-action="approve-plan" data-job="${esc(p.jobId || state.activeJobId)}">Approve &amp; Create Branch</button>
+                <button class="lc-btn lc-btn-danger" data-action="reject-plan" data-job="${esc(p.jobId || state.activeJobId)}">Cancel</button>
               </div>`
             : ''
         }
@@ -182,8 +182,8 @@ function renderMessage(msg: any, state: AppState): string {
       .join('<br/>');
     return `
       <div class="lc-msg">
-        <div class="lc-msg-header"><strong>Investigación Web (${esc(msg.payload?.provider || 'web')})</strong><span>${esc(ts)}</span></div>
-        <div style="font-size:11.5px">${sources || 'Sin fuentes'}</div>
+        <div class="lc-msg-header"><strong>Web Research (${esc(msg.payload?.provider || 'web')})</strong><span>${esc(ts)}</span></div>
+        <div style="font-size:11.5px">${sources || 'No sources returned'}</div>
       </div>
     `;
   }
@@ -197,7 +197,7 @@ function renderMessage(msg: any, state: AppState): string {
         ${
           Array.isArray(ev.touchedFiles) && ev.touchedFiles.length > 0 && state.capabilities.canOpenAuxFile
             ? `<div class="lc-row" style="margin-top:6px">${ev.touchedFiles
-                .map((f: string) => `<button class="lc-btn lc-btn-sm" data-action="open-file" data-file="${esc(f)}">Abrir ${esc(f)}</button>`)
+                .map((f: string) => `<button class="lc-btn lc-btn-sm" data-action="open-file" data-file="${esc(f)}">Open ${esc(f)}</button>`)
                 .join('')}</div>`
             : ''
         }
@@ -210,10 +210,10 @@ function renderMessage(msg: any, state: AppState): string {
     const risk = r.review?.llm_review?.risk_level;
     return `
       <div class="lc-msg">
-        <div class="lc-msg-header"><strong>Resultado (${esc(r.mode || 'run')})</strong>${statusPill(r.status || 'completed')}</div>
-        ${r.branch?.branch ? `<div style="font-size:12px">Rama: <code>${esc(r.branch.branch)}</code></div>` : ''}
+        <div class="lc-msg-header"><strong>Result (${esc(r.mode || 'run')})</strong>${statusPill(r.status || 'completed')}</div>
+        ${r.branch?.branch ? `<div style="font-size:12px">Branch: <code>${esc(r.branch.branch)}</code></div>` : ''}
         ${r.blockedReason ? `<div style="color:var(--lc-err);margin-top:4px">${esc(r.blockedReason)}</div>` : ''}
-        ${risk ? `<div style="margin-top:6px"><strong>Revisión 14B:</strong> ${statusPill(risk)} ${esc(r.review.llm_review.summary || '')}</div>` : ''}
+        ${risk ? `<div style="margin-top:6px"><strong>14B Review:</strong> ${statusPill(risk)} ${esc(r.review.llm_review.summary || '')}</div>` : ''}
         ${r.diffStat ? `<pre class="lc-pre">${esc(r.diffStat)}</pre>` : ''}
       </div>
     `;
@@ -240,27 +240,27 @@ function renderEmptySuggestions(): string {
   return `
     <div class="lc-quick-grid">
       <button class="lc-quick-card" data-action="quick-dry-run">
-        <strong>1. Probar en Dry Run</strong>
-        <span>Simula una tarea en modo Run sin modificar archivos ni ramas.</span>
+        <strong>1. Try Dry Run</strong>
+        <span>Simulate a Run task without modifying files or branches.</span>
       </button>
       <button class="lc-quick-card" data-action="quick-plan-dir">
-        <strong>2. Ejecutar plan por fases</strong>
-        <span>Carga una carpeta de <code>planes ollama local/</code> con N fases.</span>
+        <strong>2. Run N-Phase Plan</strong>
+        <span>Load a folder from <code>local-plans/</code> and pick phases.</span>
       </button>
       <button class="lc-quick-card" data-action="quick-tests">
-        <strong>3. Generar tests unitarios</strong>
-        <span>Usa tu modelo arquitecto para escribir y validar tests.</span>
+        <strong>3. Generate Unit Tests</strong>
+        <span>Use your architect model to draft and verify tests.</span>
       </button>
       <button class="lc-quick-card" data-action="quick-models">
-        <strong>4. Configurar tus modelos</strong>
-        <span>Revisa qué modelos tienes en Ollama y asigna roles.</span>
+        <strong>4. Configure Local Models</strong>
+        <span>Inspect installed Ollama models and assign roles.</span>
       </button>
     </div>
     <div class="lc-tip-box" style="justify-content:center;flex-wrap:wrap;gap:8px;margin-top:8px">
-      <span>¿Quieres seguir el proyecto o aportar código?</span>
-      <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/Ollama-Local-Coder" style="color:var(--lc-accent-text);font-weight:600">GitHub: Ollama-Local-Coder ↗</a>
+      <span>Follow updates or contribute code on GitHub:</span>
+      <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/Ollama-Local-Coder" style="color:var(--lc-accent-text);font-weight:600">Ollama-Local-Coder ↗</a>
       <span>·</span>
-      <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/ollama-local-mcp" style="color:var(--lc-accent-text)">Servidor MCP ↗</a>
+      <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/ollama-local-mcp" style="color:var(--lc-accent-text)">MCP Server ↗</a>
     </div>
   `;
 }
@@ -271,12 +271,12 @@ function renderTimeline(state: AppState): string {
     return `
       <div class="lc-timeline">
         <div class="lc-empty" style="max-width:600px">
-          <h3>Bienvenido a Local Coder</h3>
-          <p>Crea una <strong>hoja de diálogo local</strong> para ejecutar tareas acotadas, planes de N fases desde <code>planes ollama local/</code>, tests unitarios o correcciones por log a 0 tokens en la nube.</p>
+          <h3>Welcome to Local Coder</h3>
+          <p>Create a <strong>local dialogue sheet</strong> to run scoped tasks, N-phase plans from <code>local-plans/</code>, unit tests, or log-driven bug fixes at zero cloud token cost.</p>
           ${renderEmptySuggestions()}
           <div class="lc-row" style="justify-content:center;margin-top:8px">
-            <button class="lc-btn lc-btn-primary" data-action="new-session">+ Crear primera hoja</button>
-            <button class="lc-btn" data-action="open-guide">? Ver tutorial completo</button>
+            <button class="lc-btn lc-btn-primary" data-action="new-session">+ Create First Sheet</button>
+            <button class="lc-btn" data-action="open-guide">? Open Tutorial</button>
           </div>
         </div>
       </div>
@@ -287,8 +287,8 @@ function renderTimeline(state: AppState): string {
   const liveBar = state.activeJobId
     ? `
       <div class="lc-live-bar">
-        <span>${statusPill(state.activeJobStatus || 'running')} ${esc(state.liveEvents[state.liveEvents.length - 1]?.stage || 'Ejecutando...')}</span>
-        <button class="lc-btn lc-btn-danger lc-btn-sm" data-action="cancel-job" data-job="${esc(state.activeJobId)}">Cancelar</button>
+        <span>${statusPill(state.activeJobStatus || 'running')} ${esc(state.liveEvents[state.liveEvents.length - 1]?.stage || 'Running...')}</span>
+        <button class="lc-btn lc-btn-danger lc-btn-sm" data-action="cancel-job" data-job="${esc(state.activeJobId)}">Cancel</button>
       </div>
     `
     : '';
@@ -298,7 +298,7 @@ function renderTimeline(state: AppState): string {
       ${
         msgs ||
         `<div class="lc-empty" style="max-width:600px">
-          <p><strong>Hoja lista.</strong> Carga tu repositorio arriba o elige una sugerencia rápida:</p>
+          <p><strong>Sheet ready.</strong> Load your repository above or pick a quick start:</p>
           ${renderEmptySuggestions()}
         </div>`
       }
@@ -309,20 +309,20 @@ function renderTimeline(state: AppState): string {
 
 function renderModeTip(state: AppState, mode: string): string {
   if (!state.showTips) {
-    return `<div style="display:flex;justify-content:flex-end"><button class="lc-icon-btn" data-action="toggle-tips">Mostrar sugerencias</button></div>`;
+    return `<div style="display:flex;justify-content:flex-end"><button class="lc-icon-btn" data-action="toggle-tips">Show tips</button></div>`;
   }
   const tips: Record<string, string> = {
-    run: 'Sugerencia (Run): funciona mejor con 1–3 archivos y un Verify cmd claro. Usa Dry Run la primera vez para revisar el plan.',
-    'plan-dir': 'Sugerencia (Plan Dir): divide planes largos en N archivos .md (<=120 líneas) dentro de planes ollama local/. Usa "Desde fase X" para retomar.',
-    test: 'Sugerencia (Tests): deja vacía la ruta de salida para usar la convención estándar. Añade Verify cmd para auto-corregir tests si fallan.',
-    fix: 'Sugerencia (Fix Log): activa el switch Web arriba si el error viene de una librería reciente (requiere TAVILY_API_KEY o BRAVE_API_KEY).',
+    run: 'Tip (Run): works best on 1–3 files with a clear Verify cmd. Try Dry Run first to preview the plan.',
+    'plan-dir': 'Tip (Plan Dir): split large plans into N short .md files (<=120 lines) inside local-plans/. Use "From phase N" to resume.',
+    test: 'Tip (Tests): leave output empty to use the standard test path convention. Add Verify cmd for auto-fix retries.',
+    fix: 'Tip (Fix Log): enable the Web toggle above for unfamiliar library errors (requires TAVILY_API_KEY or BRAVE_API_KEY).',
   };
   return `
     <div class="lc-tip-box">
       <span>💡 ${esc(tips[mode] || tips.run)}</span>
       <span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap">
-        <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/Ollama-Local-Coder" title="Seguir el proyecto o aportar código en GitHub" style="color:var(--lc-accent-text)">GitHub ↗</a>
-        <button class="lc-icon-btn" title="Ocultar cuadros de sugerencia" data-action="toggle-tips">Ocultar</button>
+        <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/Ollama-Local-Coder" title="Follow updates or contribute code on GitHub" style="color:var(--lc-accent-text)">GitHub ↗</a>
+        <button class="lc-icon-btn" title="Hide suggestion boxes" data-action="toggle-tips">Hide</button>
       </span>
     </div>
   `;
@@ -343,7 +343,7 @@ function renderComposer(state: AppState): string {
     const planOptions = state.plans
       .map(
         (p) =>
-          `<option value="${esc(p.planDir)}" ${selectedPlan?.planDir === p.planDir ? 'selected' : ''}>${esc(p.planName)} (${p.phaseCount} fases)</option>`
+          `<option value="${esc(p.planDir)}" ${selectedPlan?.planDir === p.planDir ? 'selected' : ''}>${esc(p.planName)} (${p.phaseCount} phases)</option>`
       )
       .join('');
     const phaseRows = (selectedPlan?.phases || [])
@@ -364,7 +364,7 @@ function renderComposer(state: AppState): string {
     const fromOptions = (selectedPlan?.phases || [])
       .map(
         (ph) =>
-          `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>Desde fase ${ph.index} (${esc(ph.fileName)})</option>`
+          `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>From phase ${ph.index} (${esc(ph.fileName)})</option>`
       )
       .join('');
 
@@ -372,24 +372,24 @@ function renderComposer(state: AppState): string {
       <div class="lc-composer">
         ${renderModeTip(state, mode)}
         <div class="lc-row">
-          <select class="lc-select lc-row-grow" id="lc-plan-select">${planOptions || '<option value="">(sin planes en planes ollama local/)</option>'}</select>
-          <select class="lc-select" style="max-width:210px" id="lc-from-phase">${fromOptions || '<option value="1">Desde fase 1</option>'}</select>
-          <button class="lc-btn lc-btn-sm" data-action="rescan-plans">Actualizar</button>
-          <button class="lc-btn lc-btn-sm" data-action="toggle-new-plan">+ Nuevo plan</button>
+          <select class="lc-select lc-row-grow" id="lc-plan-select">${planOptions || '<option value="">(no plans in local-plans/)</option>'}</select>
+          <select class="lc-select" style="max-width:210px" id="lc-from-phase">${fromOptions || '<option value="1">From phase 1</option>'}</select>
+          <button class="lc-btn lc-btn-sm" data-action="rescan-plans">Refresh</button>
+          <button class="lc-btn lc-btn-sm" data-action="toggle-new-plan">+ New plan</button>
         </div>
         ${
           state.showNewPlanForm
             ? `<div class="lc-row">
-                <input class="lc-input lc-row-grow" id="lc-new-plan-name" placeholder="Nombre completo del plan" value="${esc(state.newPlanName)}" />
+                <input class="lc-input lc-row-grow" id="lc-new-plan-name" placeholder="Full plan name" value="${esc(state.newPlanName)}" />
                 <input class="lc-input" style="max-width:90px" type="number" min="1" max="20" id="lc-new-plan-phases" value="${state.newPlanPhases}" />
-                <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="create-plan">Crear</button>
+                <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="create-plan">Create</button>
               </div>`
             : ''
         }
         ${selectedPlan ? `<div class="lc-plan-picker">${phaseRows}</div>` : ''}
         <div class="lc-row" style="justify-content:space-between">
-          <label class="lc-toggle"><input type="checkbox" id="lc-opt-continue" ${s.settings.continueOnError ? 'checked' : ''} /> Continuar si una fase falla</label>
-          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy || !selectedPlan ? 'disabled' : ''}>Ejecutar Plan</button>
+          <label class="lc-toggle"><input type="checkbox" id="lc-opt-continue" ${s.settings.continueOnError ? 'checked' : ''} /> Continue if a phase fails</label>
+          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy || !selectedPlan ? 'disabled' : ''}>Run Plan</button>
         </div>
       </div>
     `;
@@ -400,10 +400,10 @@ function renderComposer(state: AppState): string {
       <div class="lc-composer">
         ${renderModeTip(state, mode)}
         <div class="lc-row">
-          <input class="lc-input lc-row-grow" id="lc-target-file" placeholder="Archivo fuente (ej. src/parser.mjs)" value="${esc(state.composerTarget)}" />
-          <input class="lc-input" style="max-width:240px" id="lc-output-file" placeholder="Salida test opcional" value="${esc(state.composerOutput)}" />
-          <label class="lc-toggle"><input type="checkbox" id="lc-opt-overwrite" ${state.composerOverwrite ? 'checked' : ''} /> Sobrescribir</label>
-          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Generar Tests (14B)</button>
+          <input class="lc-input lc-row-grow" id="lc-target-file" placeholder="Source file (e.g. src/parser.mjs)" value="${esc(state.composerTarget)}" />
+          <input class="lc-input" style="max-width:240px" id="lc-output-file" placeholder="Optional test output" value="${esc(state.composerOutput)}" />
+          <label class="lc-toggle"><input type="checkbox" id="lc-opt-overwrite" ${state.composerOverwrite ? 'checked' : ''} /> Overwrite</label>
+          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Generate Tests (14B)</button>
         </div>
       </div>
     `;
@@ -414,8 +414,8 @@ function renderComposer(state: AppState): string {
       <div class="lc-composer">
         ${renderModeTip(state, mode)}
         <div class="lc-row">
-          <input class="lc-input lc-row-grow" id="lc-log-file" placeholder="/ruta/al/error.log" value="${esc(state.composerLogFile)}" />
-          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Diagnosticar y Corregir</button>
+          <input class="lc-input lc-row-grow" id="lc-log-file" placeholder="/path/to/error.log" value="${esc(state.composerLogFile)}" />
+          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Diagnose &amp; Fix</button>
         </div>
       </div>
     `;
@@ -425,12 +425,12 @@ function renderComposer(state: AppState): string {
     <div class="lc-composer">
       ${renderModeTip(state, mode)}
       <div class="lc-row">
-        <input class="lc-input lc-row-grow" id="lc-explicit-files" placeholder="Archivos explícitos separados por coma (opcional)" value="${esc(state.composerFiles)}" />
-        <input class="lc-input" style="max-width:240px" id="lc-spec-path" placeholder="Spec .md opcional" value="${esc(state.composerSpec)}" />
+        <input class="lc-input lc-row-grow" id="lc-explicit-files" placeholder="Explicit files (comma-separated, optional)" value="${esc(state.composerFiles)}" />
+        <input class="lc-input" style="max-width:240px" id="lc-spec-path" placeholder="Optional spec .md" value="${esc(state.composerSpec)}" />
       </div>
       <div class="lc-row">
-        <textarea class="lc-textarea lc-row-grow" rows="2" id="lc-task-input" placeholder="Describe la tarea acotada (Ctrl/Cmd + Enter para lanzar)...">${esc(state.composerTask)}</textarea>
-        <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Ejecutar</button>
+        <textarea class="lc-textarea lc-row-grow" rows="2" id="lc-task-input" placeholder="Describe a scoped task (Ctrl/Cmd + Enter to run)...">${esc(state.composerTask)}</textarea>
+        <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy ? 'disabled' : ''}>Run</button>
       </div>
     </div>
   `;
@@ -443,11 +443,11 @@ function renderDiffModal(state: AppState): string {
       <div class="lc-modal" data-stop="1">
         <div class="lc-modal-head">
           <strong>${esc(state.diffModal.title)}</strong>
-          <button class="lc-btn lc-btn-sm" data-action="close-diff">Cerrar</button>
+          <button class="lc-btn lc-btn-sm" data-action="close-diff">Close</button>
         </div>
         <div class="lc-modal-body">
           ${state.diffModal.diffStat ? `<pre class="lc-pre">${esc(state.diffModal.diffStat)}</pre>` : ''}
-          <pre class="lc-pre">${state.diffModal.diff ? formatDiffHtml(state.diffModal.diff) : 'Sin diferencias.'}</pre>
+          <pre class="lc-pre">${state.diffModal.diff ? formatDiffHtml(state.diffModal.diff) : 'No changes.'}</pre>
         </div>
       </div>
     </div>
@@ -462,45 +462,45 @@ function renderGuideModal(state: AppState): string {
 
   if (tab === 'start') {
     body = `
-      <p><strong>Local Coder</strong> te da hojas de diálogo persistentes en local (<strong>0 tokens en la nube</strong>), guardadas en <code>~/.local/share/ollama-local-coder/sessions/</code> y compartidas con <code>local-coder ui</code> (Android Studio / navegador).</p>
+      <p><strong>Local Coder</strong> gives you persistent local dialogue sheets (<strong>0 cloud tokens</strong>), saved in <code>~/.local/share/ollama-local-coder/sessions/</code> and shared with <code>local-coder ui</code> (Android Studio / browser).</p>
       <ol style="padding-left:18px;line-height:1.6">
-        <li><strong>Hojas (izquierda):</strong> usa 1 hoja por feature, bug o plan. Puedes renombrar, fijar, archivar o buscar.</li>
-        <li><strong>Repo + Cargar:</strong> elige el directorio Git. Si el árbol está <code>dirty</code>, se bloquea la edición por seguridad.</li>
-        <li><strong>Verify cmd:</strong> pon tu comando de prueba (ej. <code>node --test</code> o <code>./gradlew test</code>). Si falla 3 veces, se revierte el paso.</li>
-        <li><strong>Dry Run:</strong> prueba primero sin crear rama ni escribir archivos.</li>
-        <li><strong>Aprobar plan:</strong> el modelo arquitecto propone pasos; tú decides <em>Aprobar y crear rama</em> o <em>Cancelar</em>.</li>
-        <li><strong>Ver Diff:</strong> revisa todos los cambios de la rama <code>local-coder/*</code>. Nunca toca <code>main</code> ni hace <code>git push</code>.</li>
+        <li><strong>Sheets (left):</strong> keep 1 sheet per feature, bug, or plan. Rename, pin, archive, or search anytime.</li>
+        <li><strong>Repo + Load:</strong> point to a Git repository. Dirty trees are safely blocked from editing.</li>
+        <li><strong>Verify cmd:</strong> set your check command (e.g. <code>node --test</code> or <code>./gradlew test</code>). Failed steps roll back after 3 attempts.</li>
+        <li><strong>Dry Run:</strong> preview plan and patches without creating a branch or editing disk.</li>
+        <li><strong>Approve plan:</strong> the architect model proposes steps; click <em>Approve &amp; Create Branch</em> or <em>Cancel</em>.</li>
+        <li><strong>View Diff:</strong> inspect changes on the <code>local-coder/*</code> branch. Never touches <code>main</code> or pushes automatically.</li>
       </ol>
       <div class="lc-tip-box" style="margin-top:12px;align-items:flex-start;flex-direction:column;gap:5px">
-        <strong>🎨 Opcional: ver tus agentes en vivo con Pixel Agents</strong>
-        <span><strong>Dónde encontrarlo:</strong> extensión <strong>Pixel Agents</strong> en VS Code / Open VSX Marketplace (<a href="#" data-action="open-link" data-url="https://github.com/pablodelucca/pixel-agents" style="color:var(--lc-accent-text)">github.com/pablodelucca/pixel-agents</a>).</span>
-        <span><strong>¿Hay que configurar algo?</strong> Sí, 2 pasos rápidos: (1) instala la extensión y abre su panel (activa <em>Watch All Sessions</em> y desactiva <em>Ghost Headless Agents</em> en sus settings para ver los avatares nítidos); (2) confirma <code>"OLLAMA_PIXEL_AGENTS": "true"</code> en el <code>mcp_config.json</code> de <code>ollama-local-mcp</code>. Con eso aparecerán los avatares locales (<code>🟢</code>) trabajando en vivo (y con su <code>hooks.json</code> también el agente de la nube <code>🔵</code>).</span>
+        <strong>🎨 Optional: watch agents live with Pixel Agents</strong>
+        <span><strong>Where to find it:</strong> install the <strong>Pixel Agents</strong> extension from VS Code / Open VSX Marketplace (<a href="#" data-action="open-link" data-url="https://github.com/pablodelucca/pixel-agents" style="color:var(--lc-accent-text)">github.com/pablodelucca/pixel-agents</a>).</span>
+        <span><strong>Setup required:</strong> 2 quick steps — (1) open the Pixel Agents panel, enable <em>Watch All Sessions</em>, and disable <em>Ghost Headless Agents</em> in its settings; (2) set <code>"OLLAMA_PIXEL_AGENTS": "true"</code> in your <code>ollama-local-mcp</code> <code>mcp_config.json</code>. Local model avatars (<code>🟢</code>) animate live (and cloud avatars <code>🔵</code> appear when hooks are enabled).</span>
       </div>
       <div class="lc-tip-box" style="margin-top:8px;justify-content:flex-start;flex-wrap:wrap;gap:6px">
-        <span>⭐ Sigue el proyecto o aporta mejoras/PRs en</span>
+        <span>⭐ Star, follow updates, or open PRs at</span>
         <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/Ollama-Local-Coder" style="color:var(--lc-accent-text);font-weight:600">github.com/AfroControl/Ollama-Local-Coder ↗</a>
       </div>
     `;
   } else if (tab === 'modes') {
     body = `
       <table class="lc-table">
-        <thead><tr><th>Modo</th><th>Cuándo usarlo</th><th>Qué hace</th></tr></thead>
+        <thead><tr><th>Mode</th><th>Best for</th><th>Pipeline</th></tr></thead>
         <tbody>
-          <tr><td><strong>Run</strong></td><td>Tareas puntuales de 1–3 archivos</td><td>Discover → Extract → Plan → Aprobar → Parches SEARCH/REPLACE → Verify → Revisión final.</td></tr>
-          <tr><td><strong>Plan Dir</strong></td><td>Planes grandes en N archivos <code>.md</code></td><td>Lee <code>planes ollama local/&lt;Nombre&gt;/</code>, permite elegir fases o retomar desde fase X en una sola rama.</td></tr>
-          <tr><td><strong>Tests 14B</strong></td><td>Agregar cobertura unitaria</td><td>Usa tu modelo arquitecto para escribir tests y auto-corregirlos hasta 2 intentos con Verify cmd.</td></tr>
-          <tr><td><strong>Fix Log</strong></td><td>Crashes o errores de compilación</td><td>Resume el <code>.log</code>, ubica archivos/líneas, aplica parche y recompila. Con <code>Web</code> busca el error online.</td></tr>
+          <tr><td><strong>Run</strong></td><td>Scoped 1–3 file tasks</td><td>Discover → Extract → Plan → Approve → SEARCH/REPLACE → Verify → Final review.</td></tr>
+          <tr><td><strong>Plan Dir</strong></td><td>Larger plans split into N <code>.md</code> phases</td><td>Scans <code>local-plans/&lt;Name&gt;/</code> (and legacy <code>planes ollama local/</code>). Pick phases or resume from phase X on one branch.</td></tr>
+          <tr><td><strong>Tests (14B)</strong></td><td>Unit test coverage</td><td>Uses your architect model to draft tests and auto-fix up to 2 attempts with Verify cmd.</td></tr>
+          <tr><td><strong>Fix Log</strong></td><td>Crashes or build errors</td><td>Summarizes the <code>.log</code>, locates files/lines, patches, and re-verifies. Combine with <code>Web</code> for online lookup.</td></tr>
         </tbody>
       </table>
     `;
   } else if (tab === 'cloud') {
     body = `
-      <p>El flujo ideal combina un modelo grande en la nube (Gemini / Claude) como arquitecto con tus modelos locales como ejecutores a costo $0:</p>
+      <p>Pair a cloud planner (Gemini / Claude) with local execution at zero cloud cost:</p>
       <ol style="padding-left:18px;line-height:1.6">
-        <li>Diseña la arquitectura en tu chat de Gemini/Claude.</li>
-        <li>Al aprobar, pídele: <em>"Exporta este plan en N fases para Local Coder usando coder_export_plan_folder"</em>.</li>
-        <li>Abre <strong>Local Coder</strong> → modo <strong>Plan Dir</strong> → pulsa <strong>Actualizar</strong> → selecciona el plan y ejecútalo.</li>
-        <li>Si un paso se bloquea en panel lateral (<code>aux_pane</code>), pulsa <strong>Adjuntar al chat</strong> para destrabar solo ese punto con la nube.</li>
+        <li>Design the architecture in your Gemini/Claude chat.</li>
+        <li>Ask: <em>"Export this plan as N phases for Local Coder using coder_export_plan_folder"</em>.</li>
+        <li>Open <strong>Local Coder</strong> → <strong>Plan Dir</strong> → click <strong>Refresh</strong> → select the plan and run.</li>
+        <li>If a step blocks in <code>aux_pane</code>, click <strong>Attach to chat</strong> to unblock just that step with the cloud model.</li>
       </ol>
     `;
   } else {
@@ -511,15 +511,15 @@ function renderGuideModal(state: AppState): string {
       )
       .join('');
     body = `
-      <p><strong>Funciona con cualquier modelo que tengas en Ollama</strong> — no está atado a una laptop específica. Pulsa <strong>⚙ Modelos</strong> arriba para detectar los tuyos y asignar roles.</p>
+      <p><strong>Works with any Ollama models you install</strong> — not locked to one laptop. Click <strong>⚙ Models</strong> above to detect yours and assign roles.</p>
       <table class="lc-table">
-        <thead><tr><th>Hardware</th><th>Editor rápido</th><th>Arquitecto / Revisor</th><th>num_ctx</th><th>Notas</th></tr></thead>
+        <thead><tr><th>Hardware</th><th>Fast Editor</th><th>Architect / Reviewer</th><th>num_ctx</th><th>Notes</th></tr></thead>
         <tbody>${tierRows}</tbody>
       </table>
       <div class="lc-tip-box" style="margin-top:12px;align-items:flex-start;flex-direction:column;gap:5px">
-        <strong>🔌 ¿Usas modelos locales fuera de Ollama (LM Studio, llama.cpp, vLLM)?</strong>
-        <span>Hoy <code>ollama-local-coder</code> / <code>ollama-local-mcp</code> usan la API nativa de Ollama (<code>/api/generate</code>, <code>/api/tags</code>, <code>/api/embed</code>), así que servidores solo OpenAI-compatibles (<code>/v1/chat/completions</code>) no conectan directo todavía.</span>
-        <span>Si ya tienes archivos <code>.gguf</code> descargados, puedes importarlos a Ollama <strong>sin volver a descargarlos</strong>: crea un <code>Modelfile</code> con <code>FROM /ruta/al/modelo.gguf</code> y ejecuta <code>ollama create mi-modelo -f Modelfile</code>.</span>
+        <strong>🔌 Using non-Ollama local models (LM Studio, llama.cpp, vLLM)?</strong>
+        <span>Today <code>ollama-local-coder</code> / <code>ollama-local-mcp</code> use the native Ollama HTTP API (<code>/api/generate</code>, <code>/api/tags</code>, <code>/api/embed</code>), so OpenAI-only <code>/v1</code> servers do not connect directly yet.</span>
+        <span>If you already have <code>.gguf</code> files, import them into Ollama <strong>without re-downloading</strong>: create a <code>Modelfile</code> containing <code>FROM /path/to/model.gguf</code> and run <code>ollama create my-model -f Modelfile</code>.</span>
       </div>
     `;
   }
@@ -528,15 +528,15 @@ function renderGuideModal(state: AppState): string {
     <div class="lc-modal-backdrop" data-action="close-guide">
       <div class="lc-modal" data-stop="1">
         <div class="lc-modal-head">
-          <strong>Guía de Local Coder</strong>
-          <button class="lc-btn lc-btn-sm" data-action="close-guide">Cerrar</button>
+          <strong>Local Coder Guide</strong>
+          <button class="lc-btn lc-btn-sm" data-action="close-guide">Close</button>
         </div>
         <div class="lc-modal-body">
           <div class="lc-guide-tabs">
-            <button class="lc-tab ${tab === 'start' ? 'active' : ''}" data-action="guide-tab" data-tab="start">Primeros pasos</button>
-            <button class="lc-tab ${tab === 'modes' ? 'active' : ''}" data-action="guide-tab" data-tab="modes">4 Modos</button>
+            <button class="lc-tab ${tab === 'start' ? 'active' : ''}" data-action="guide-tab" data-tab="start">Getting Started</button>
+            <button class="lc-tab ${tab === 'modes' ? 'active' : ''}" data-action="guide-tab" data-tab="modes">4 Modes</button>
             <button class="lc-tab ${tab === 'cloud' ? 'active' : ''}" data-action="guide-tab" data-tab="cloud">Gemini / Claude</button>
-            <button class="lc-tab ${tab === 'models' ? 'active' : ''}" data-action="guide-tab" data-tab="models">Modelos y tu PC</button>
+            <button class="lc-tab ${tab === 'models' ? 'active' : ''}" data-action="guide-tab" data-tab="models">Models &amp; Hardware</button>
           </div>
           ${body}
         </div>
@@ -557,7 +557,7 @@ function renderModelsModal(state: AppState): string {
   const curCtx = s?.settings?.numCtx || 8192;
 
   const modelOpts = (selected: string) =>
-    `<option value="">(automático del servidor MCP)</option>` +
+    `<option value="">(MCP server auto default)</option>` +
     catalog
       .filter((m: any) => m.role !== 'embed')
       .map(
@@ -584,17 +584,17 @@ function renderModelsModal(state: AppState): string {
     <div class="lc-modal-backdrop" data-action="close-models">
       <div class="lc-modal" data-stop="1">
         <div class="lc-modal-head">
-          <strong>⚙ Modelos locales (Ollama)</strong>
-          <button class="lc-btn lc-btn-sm" data-action="close-models">Cerrar</button>
+          <strong>⚙ Local Models (Ollama)</strong>
+          <button class="lc-btn lc-btn-sm" data-action="close-models">Close</button>
         </div>
         <div class="lc-modal-body">
           ${
             s
               ? `<div class="lc-row" style="margin-bottom:10px">
-                  <label style="flex:1;min-width:200px"><strong>Editor rápido (parches / extracción):</strong>
+                  <label style="flex:1;min-width:200px"><strong>Fast Editor (patches / extraction):</strong>
                     <select class="lc-select" id="lc-model-code">${modelOpts(curCode)}</select>
                   </label>
-                  <label style="flex:1;min-width:200px"><strong>Arquitecto / Revisor / Tests:</strong>
+                  <label style="flex:1;min-width:200px"><strong>Architect / Reviewer / Tests:</strong>
                     <select class="lc-select" id="lc-model-verify">${modelOpts(curVerify)}</select>
                   </label>
                   <label style="width:140px"><strong>num_ctx:</strong>
@@ -604,20 +604,20 @@ function renderModelsModal(state: AppState): string {
                   </label>
                 </div>
                 <div class="lc-row" style="margin-bottom:12px">
-                  <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="save-models">Guardar en esta hoja</button>
-                  <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="apply-suggested-models">Aplicar recomendados (${esc(suggested.codeModel || 'n/a')} / ${esc(suggested.verifyModel || 'n/a')})</button>
+                  <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="save-models">Save to Sheet</button>
+                  <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="apply-suggested-models">Apply Recommended (${esc(suggested.codeModel || 'auto')} / ${esc(suggested.verifyModel || 'auto')})</button>
                 </div>`
-              : `<div class="lc-tip-box" style="margin-bottom:10px">Crea o abre una hoja para guardar modelos específicos por sesión.</div>`
+              : `<div class="lc-tip-box" style="margin-bottom:10px">Create or open a sheet to save per-session model overrides.</div>`
           }
           ${missingTips.map((t: string) => `<div class="lc-tip-box" style="margin-bottom:8px">💡 ${esc(t)}</div>`).join('')}
-          <h4 style="margin:10px 0 4px">Modelos detectados en tu Ollama (${catalog.length})</h4>
+          <h4 style="margin:10px 0 4px">Installed Ollama Models (${catalog.length})</h4>
           <table class="lc-table">
-            <thead><tr><th>Modelo</th><th>Rol detectado</th><th>Para qué sirve</th></tr></thead>
-            <tbody>${catalogRows || '<tr><td colspan="3">Ollama no reportó modelos instalados.</td></tr>'}</tbody>
+            <thead><tr><th>Model</th><th>Detected Role</th><th>Best For</th></tr></thead>
+            <tbody>${catalogRows || '<tr><td colspan="3">Ollama reported no installed models.</td></tr>'}</tbody>
           </table>
-          <h4 style="margin:14px 0 4px">Guía rápida por hardware (referencia)</h4>
+          <h4 style="margin:14px 0 4px">Hardware Reference Tiers</h4>
           <table class="lc-table">
-            <thead><tr><th>VRAM / RAM</th><th>Editor sugerido</th><th>Arquitecto sugerido</th><th>num_ctx</th></tr></thead>
+            <thead><tr><th>VRAM / RAM</th><th>Suggested Editor</th><th>Suggested Architect</th><th>num_ctx</th></tr></thead>
             <tbody>${tierRows}</tbody>
           </table>
         </div>

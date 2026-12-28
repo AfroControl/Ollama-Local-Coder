@@ -3,5 +3,6 @@ node_modules/
 .DS_Store
 reports/
 .local-coder/
+local-plans/
 planes ollama local/
 PLAN_*.md

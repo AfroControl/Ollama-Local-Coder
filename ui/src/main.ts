@@ -137,7 +137,7 @@ async function handleStartJob() {
 
   if (mode === 'run') {
     if (!state.composerTask.trim()) {
-      showToast('Escribe la tarea a ejecutar.', true);
+      showToast('Enter a task to run.', true);
       return;
     }
     params.task = state.composerTask.trim();
@@ -149,7 +149,7 @@ async function handleStartJob() {
     }
   } else if (mode === 'plan-dir') {
     if (!state.selectedPlanDir) {
-      showToast('Selecciona una carpeta de plan.', true);
+      showToast('Select a plan folder first.', true);
       return;
     }
     params.planDir = state.selectedPlanDir;
@@ -159,7 +159,7 @@ async function handleStartJob() {
     }
   } else if (mode === 'test') {
     if (!state.composerTarget.trim()) {
-      showToast('Indica el archivo fuente.', true);
+      showToast('Specify the source file.', true);
       return;
     }
     params.targetFile = state.composerTarget.trim();
@@ -167,7 +167,7 @@ async function handleStartJob() {
     params.overwrite = state.composerOverwrite;
   } else if (mode === 'fix') {
     if (!state.composerLogFile.trim()) {
-      showToast('Indica la ruta del log.', true);
+      showToast('Specify the log file path.', true);
       return;
     }
     params.logFile = state.composerLogFile.trim();
@@ -270,7 +270,7 @@ root.addEventListener('click', async (ev) => {
   try {
     if (action === 'new-session') {
       const res = await transport.callTool('app_create_session', {
-        title: `Hoja ${state.sessions.length + 1}`,
+        title: `Sheet ${state.sessions.length + 1}`,
         repo_dir: state.activeSession?.repoDir || state.defaultRepoDir,
       });
       state.showArchived = false;
@@ -283,7 +283,7 @@ root.addEventListener('click', async (ev) => {
       ev.stopPropagation();
       const id = el.dataset.id!;
       const cur = state.sessions.find((s) => s.id === id);
-      const next = window.prompt('Nuevo nombre para la hoja:', cur?.title || '');
+      const next = window.prompt('New sheet name:', cur?.title || '');
       if (next && next.trim()) {
         await transport.callTool('app_update_session', { session_id: id, title: next.trim() });
         if (state.activeSession?.id === id) state.activeSession.title = next.trim();
@@ -306,7 +306,7 @@ root.addEventListener('click', async (ev) => {
     } else if (action === 'delete-session') {
       ev.stopPropagation();
       const id = el.dataset.id!;
-      if (!window.confirm('¿Eliminar esta hoja de diálogo definitivamente?')) return;
+      if (!window.confirm('Delete this dialogue sheet permanently?')) return;
       await transport.callTool('app_delete_session', { session_id: id });
       if (state.activeSession?.id === id) state.activeSession = null;
       await refreshSessions();
@@ -332,7 +332,7 @@ root.addEventListener('click', async (ev) => {
       await handleStartJob();
     } else if (action === 'cancel-job') {
       await transport.callTool('app_cancel_job', { job_id: el.dataset.job! });
-      showToast('Cancelación solicitada.');
+      showToast('Cancellation requested.');
     } else if (action === 'approve-plan') {
       await transport.callTool('app_approve_plan', { job_id: el.dataset.job!, approved: true });
       void pollActiveJob();
@@ -347,7 +347,7 @@ root.addEventListener('click', async (ev) => {
       paint();
     } else if (action === 'create-plan') {
       if (!state.newPlanName.trim()) {
-        showToast('Escribe un nombre para el plan.', true);
+        showToast('Enter a plan name first.', true);
         return;
       }
       const created = await transport.callTool('app_init_plan', {
@@ -359,7 +359,7 @@ root.addEventListener('click', async (ev) => {
       state.showNewPlanForm = false;
       state.selectedPlanDir = created.planDir;
       await refreshPlans();
-      showToast(`Plan creado: ${created.planName}`);
+      showToast(`Plan created: ${created.planName}`);
     } else if (action === 'toggle-phase') {
       const id = el.dataset.id!;
       const plan = state.plans.find((p) => p.planDir === state.selectedPlanDir);
@@ -411,7 +411,7 @@ root.addEventListener('click', async (ev) => {
         numCtx: Number.parseInt(ctxSel?.value || '8192', 10) || 8192,
       });
       state.modelsModalOpen = false;
-      showToast('Modelos guardados en esta hoja.');
+      showToast('Models saved for this sheet.');
     } else if (action === 'apply-suggested-models') {
       const sug = state.modelCatalog?.suggested || {};
       await updateActiveSettings({
@@ -419,7 +419,7 @@ root.addEventListener('click', async (ev) => {
         verifyModel: sug.verifyModel || '',
       });
       state.modelsModalOpen = false;
-      showToast(`Aplicados: ${sug.codeModel || 'auto'} / ${sug.verifyModel || 'auto'}`);
+      showToast(`Applied: ${sug.codeModel || 'auto'} / ${sug.verifyModel || 'auto'}`);
     } else if (action === 'toggle-tips') {
       state.showTips = !state.showTips;
       paint();
@@ -431,7 +431,7 @@ root.addEventListener('click', async (ev) => {
     ) {
       if (!state.activeSession) {
         const res = await transport.callTool('app_create_session', {
-          title: `Hoja ${state.sessions.length + 1}`,
+          title: `Sheet ${state.sessions.length + 1}`,
           repo_dir: state.defaultRepoDir,
         });
         await refreshSessions();
@@ -456,7 +456,7 @@ root.addEventListener('click', async (ev) => {
       const file = el.dataset.file || '';
       const full = state.activeSession?.repoDir ? `${state.activeSession.repoDir}/${file}` : file;
       const ok = await transport.openFile(full);
-      if (!ok) showToast(`Archivo: ${full}`);
+      if (!ok) showToast(`File: ${full}`);
     } else if (action === 'attach-context' || action === 'send-to-host') {
       if (!state.activeSession) return;
       const lastMsg = [...state.activeSession.messages].reverse().find((m) => m.kind === 'report' || m.kind === 'error');
@@ -465,7 +465,7 @@ root.addEventListener('click', async (ev) => {
         action === 'attach-context'
           ? await transport.updateHostContext(`Local Coder: ${state.activeSession.title}`, summary)
           : await transport.sendMessageToHost(summary);
-      showToast(ok ? 'Enviado al chat.' : 'No disponible en esta superficie.', !ok);
+      showToast(ok ? 'Sent to chat.' : 'Not available on this surface.', !ok);
     }
   } catch (err: any) {
     showToast(err?.message || String(err), true);
@@ -516,5 +516,5 @@ async function bootstrap() {
 
 void bootstrap().catch((err) => {
   state.loading = false;
-  showToast(`Error iniciando UI: ${err?.message || String(err)}`, true);
+  showToast(`Failed to start UI: ${err?.message || String(err)}`, true);
 });

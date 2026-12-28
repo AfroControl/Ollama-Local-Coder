@@ -36,7 +36,7 @@ Usage:
   local-coder ui [--repo <path>] [--port 4317] [--no-open]
   local-coder run "<task>" --repo <path> [options]
   local-coder plan-dir "<plan-folder>" --repo <path> [options]
-  local-coder init-plan "<Plan Name>" [--dir "planes ollama local"] [--phases <n>]
+  local-coder init-plan "<Plan Name>" [--dir "local-plans"] [--phases <n>]
   local-coder test <source-file> --repo <path> [options]
   local-coder fix --log <crash.log> --repo <path> [options]
   local-coder queue <tasks.json> [options]
@@ -56,7 +56,7 @@ Options:
   --web-query "<q>"     Custom query for --web
   --web-provider <p>    Web provider: auto | tavily | brave
   --continue-on-error   Continue remaining phases in "plan-dir" after a failure
-  --dir <path>          Base folder for "init-plan" (default: "planes ollama local")
+  --dir <path>          Base folder for "init-plan" (default: "local-plans")
   --phases <n>          Number of starter phase .md files for "init-plan" (default: 3)
   --dry-run             Preview plan/patches without touching git or disk
   --yes, -y             Skip interactive plan confirmation [y/N]
@@ -256,10 +256,10 @@ async function main() {
   if (command === 'init-plan') {
     const planName = args.join(' ').trim();
     if (!planName) {
-      throw new Error('Missing plan name. Usage: local-coder init-plan "<Plan Name>" [--dir "planes ollama local"] [--phases 3]');
+      throw new Error('Missing plan name. Usage: local-coder init-plan "<Plan Name>" [--dir "local-plans"] [--phases 3]');
     }
     const created = await scaffoldPlanDirectory({
-      baseDir: flags.dir || 'planes ollama local',
+      baseDir: flags.dir || 'local-plans',
       planName,
       phasesCount: Number.isInteger(flags.phases) ? flags.phases : 3,
     });
@@ -316,7 +316,7 @@ async function main() {
     } else if (command === 'plan-dir') {
       const planDir = args.join(' ').trim();
       if (!planDir) {
-        throw new Error('Missing plan folder path. Usage: local-coder plan-dir "planes ollama local/<Plan>" --repo <path>');
+        throw new Error('Missing plan folder path. Usage: local-coder plan-dir "local-plans/<Plan>" --repo <path>');
       }
       report = await runPlanDirectoryWorkflow({
         mcpClient: client,

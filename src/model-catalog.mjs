@@ -2,11 +2,11 @@ export const HARDWARE_TIERS = [
   {
     id: 'entry-4gb',
     label: '4 GB VRAM + 16–32 GB RAM',
-    editor: 'qwen2.5-coder:7b (o deepseek-coder:6.7b)',
-    architect: 'qwen2.5-coder:14b (con offload RAM)',
+    editor: 'qwen2.5-coder:7b (or deepseek-coder:6.7b)',
+    architect: 'qwen2.5-coder:14b (with RAM offload)',
     embed: 'nomic-embed-text',
     numCtx: 8192,
-    notes: 'Ideal para tareas de 1–3 archivos, tests y fixes guiados. Usa numCtx 4096–8192.',
+    notes: 'Best for 1–3 file tasks, unit tests, and guided log fixes. Use numCtx 4096–8192.',
   },
   {
     id: 'mid-8gb',
@@ -15,16 +15,16 @@ export const HARDWARE_TIERS = [
     architect: 'qwen2.5-coder:14b',
     embed: 'nomic-embed-text',
     numCtx: 8192,
-    notes: 'Buen equilibrio velocidad/calidad para planes de N fases.',
+    notes: 'Balanced speed and accuracy for N-phase plans.',
   },
   {
     id: 'high-12-16gb',
     label: '12–16 GB VRAM + 32 GB RAM',
-    editor: 'qwen2.5-coder:14b (o codestral:22b)',
-    architect: 'qwen2.5-coder:32b (o devstral:24b)',
+    editor: 'qwen2.5-coder:14b (or codestral:22b)',
+    architect: 'qwen2.5-coder:32b (or devstral:24b)',
     embed: 'nomic-embed-text / mxbai-embed-large',
     numCtx: 16384,
-    notes: 'Soporta pasos más complejos y revisiones profundas más rápido.',
+    notes: 'Handles complex steps and deep reviews faster.',
   },
   {
     id: 'pro-24gb',
@@ -33,7 +33,7 @@ export const HARDWARE_TIERS = [
     architect: 'qwen2.5-coder:32b / qwen3-coder',
     embed: 'mxbai-embed-large / nomic-embed-text',
     numCtx: 16384,
-    notes: 'Iteración local fluida incluso en refactors multi-archivo medianos.',
+    notes: 'Smooth local iteration even on medium multi-file refactors.',
   },
 ];
 
@@ -95,7 +95,7 @@ export function classifyModelTag(tag) {
       role: 'embed',
       tier: 'light',
       roleLabel: 'Embeddings',
-      recommendedFor: 'Búsqueda semántica local para encontrar archivos por concepto.',
+      recommendedFor: 'Local semantic search to discover files by concept.',
     };
   }
 
@@ -106,8 +106,8 @@ export function classifyModelTag(tag) {
         paramsB,
         role: 'architect',
         tier: 'heavy',
-        roleLabel: 'Arquitecto / Revisor / Tests',
-        recommendedFor: 'Planificación JSON, escalado ante errores, tests unitarios y revisión final.',
+        roleLabel: 'Architect / Reviewer / Tests',
+        recommendedFor: 'Strict JSON planning, retry escalation, unit tests, and final review.',
       };
     }
     return {
@@ -115,8 +115,8 @@ export function classifyModelTag(tag) {
       paramsB,
       role: 'code',
       tier: paramsB !== null && paramsB <= 4 ? 'light' : 'medium',
-      roleLabel: 'Editor rápido',
-      recommendedFor: 'Extracción de código, parches SEARCH/REPLACE y reintentos rápidos.',
+      roleLabel: 'Fast Editor',
+      recommendedFor: 'Code extraction, surgical SEARCH/REPLACE patches, and fast retries.',
     };
   }
 
@@ -126,8 +126,8 @@ export function classifyModelTag(tag) {
       paramsB,
       role: 'vision',
       tier: paramsB !== null && paramsB >= 12 ? 'heavy' : paramsB !== null && paramsB <= 4.5 ? 'light' : 'medium',
-      roleLabel: 'Visión / General',
-      recommendedFor: 'Auditorías de capturas UI, resúmenes generales y fallback conversacional.',
+      roleLabel: 'Vision / General',
+      recommendedFor: 'UI screenshot audits, general summaries, and fallback reasoning.',
     };
   }
 
@@ -138,7 +138,7 @@ export function classifyModelTag(tag) {
     role: 'general',
     tier,
     roleLabel: 'General',
-    recommendedFor: 'Propósito general; usable como editor o arquitecto si no tienes un modelo coder.',
+    recommendedFor: 'General-purpose model; usable as editor or architect if no coder model is installed.',
   };
 }
 
@@ -200,10 +200,10 @@ export function recommendModelsFromInstalled(installedModels = [], currentRoleMo
 
   const missingTips = [];
   if (!embeds.length) {
-    missingTips.push('No tienes modelo de embeddings: opcionalmente instala `ollama pull nomic-embed-text` (~274 MB) para búsqueda semántica.');
+    missingTips.push('No embedding model detected: optionally run `ollama pull nomic-embed-text` (~274 MB) for semantic file discovery.');
   }
   if (!architects.length && !fastCode.length) {
-    missingTips.push('No se detectó un modelo especializado en código: puedes instalar `ollama pull qwen2.5-coder:7b` (o tu coder preferido).');
+    missingTips.push('No dedicated coding model detected: consider running `ollama pull qwen2.5-coder:7b` (or your preferred coder model).');
   }
 
   return {

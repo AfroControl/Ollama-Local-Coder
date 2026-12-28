@@ -1,22 +1,22 @@
-# Micro-Spec Template (`planes ollama local/`)
+# Micro-Spec Template (`local-plans/`)
 
-To keep local `7B / 14B` models accurate inside an `8192`-token context window, split any plan written by Gemini or Claude into **one short `.md` file per phase** (ideally <= 120 lines each):
+To keep local models accurate inside an `8192`-token context window, split any plan written by Gemini or Claude into **one short `.md` file per phase** (ideally <= 120 lines each):
 
 ```text
-planes ollama local/
-└── <Nombre Completo del Plan>/
-    ├── 01-fase-uno.md
-    ├── 02-fase-dos.md
+local-plans/
+└── <Full Plan Name>/
+    ├── 01-phase-one.md
+    ├── 02-phase-two.md
     ├── ...
-    └── NN-fase-n.md
+    └── NN-phase-n.md
 ```
 
-*(Un plan puede tener **N fases** — tantas como necesite el objetivo real, no un número fijo. Los archivos se ejecutan en orden numérico natural: `01`, `02`, ..., `10`, ..., `NN`.)*
+*(A plan can have **N phases** — as many as the real goal requires, not a fixed number. Files run in natural numeric order: `01`, `02`, ..., `10`, ..., `NN`. Legacy `planes ollama local/` folders are still auto-discovered for backwards compatibility.)*
 
-Run `local-coder init-plan "<Nombre Completo del Plan>" --phases <N>` (por ejemplo `--phases 5`) to scaffold the folder, or run all phases sequentially on a single `local-coder/*` branch with:
+Run `local-coder init-plan "<Full Plan Name>" --phases <N>` (for example `--phases 5`) to scaffold the folder, or run all phases sequentially on a single `local-coder/*` branch with:
 
 ```bash
-local-coder plan-dir "planes ollama local/<Nombre Completo del Plan>" --repo /path/to/repo --verify "npm test"
+local-coder plan-dir "local-plans/<Full Plan Name>" --repo /path/to/repo --verify "npm test"
 ```
 
 ---
@@ -37,47 +37,49 @@ web_query: ""
 max_steps: 3
 ---
 
-# Fase 1 — Validación de entrada en el parser
+# Phase 1 — Input Validation in Parser
 
-## 1. Objetivo único
-Agregar validación estricta de entrada vacía o malformada en `parsePayload()` sin cambiar su salida para entradas válidas.
+## 1. Single Goal
+Add strict validation for empty or malformed input in `parsePayload()` without changing its return shape for valid inputs.
 
-## 2. Archivos exactos (1–3 archivos)
-- `src/parser.mjs` *(editar)*
-- `tests/parser.test.mjs` *(editar o crear)*
+## 2. Exact Files (1–3 files)
+- `src/parser.mjs` *(edit)*
+- `tests/parser.test.mjs` *(edit or create)*
 
-## 3. Contrato y reglas exactas
-- Firma: `export function parsePayload(raw)`
-- Si `raw` es `null`, `undefined` o string vacío, lanzar `new Error('Empty payload')`.
-- No cambiar el formato de retorno para payloads JSON válidos.
-- Casos borde: espacios en blanco (`"   "`), JSON truncado.
+## 3. Contract & Edge Cases
+- Signature: `export function parsePayload(raw)`
+- If `raw` is `null`, `undefined`, or an empty string, throw `new Error('Empty payload')`.
+- Keep return format unchanged for valid JSON payloads.
+- Edge cases: whitespace-only strings (`"   "`), truncated JSON.
 
-## 4. Qué NO tocar
-- No modificar otros módulos ni cambiar dependencias.
-- No renombrar funciones existentes.
+## 4. Out of Scope (Do Not Touch)
+- Do not modify other modules or change dependencies.
+- Do not rename existing exported functions.
 
-## 5. Verificación
-- Comando: `node --test tests/parser.test.mjs`
+## 5. Verification
+- Command: `node --test tests/parser.test.mjs`
 ```
 
 ---
 
-## Prompt listo para pegar en Gemini o Claude
+## Ready-to-Paste Prompt for Gemini or Claude
 
-Cuando un agente en la nube ya diseñó la arquitectura, pídele exportar el plan así:
+Once a cloud model finishes designing your architecture, paste this prompt:
 
 ```text
-Exporta este plan a la carpeta `planes ollama local/<Nombre Completo del Plan>/`,
-creando N archivos `.md` numerados (uno por cada fase que realmente necesite el plan: `01-<slug>.md`, `02-<slug>.md`, ..., `NN-<slug>.md`, sin limitarse a un número fijo de fases).
+Export this plan to `local-plans/<Full Plan Name>/`, creating N numbered `.md` files
+(one for each phase the plan genuinely needs: `01-<slug>.md`, `02-<slug>.md`, ..., `NN-<slug>.md`,
+without restricting yourself to a fixed number of phases).
 
-Reglas estrictas para cada archivo (compatible con mi agente local ollama-local-coder):
-- Máximo 120 líneas por archivo.
-- Incluir frontmatter YAML con: `task`, `files` (1 a 3 rutas relativas exactas), `verify` (comando exacto), `web` (`true` solo si requiere buscar APIs recientes), `web_query` y `max_steps` (1..5).
-- Incluir exactamente estas 5 secciones:
-  1. Objetivo único (1–2 frases)
-  2. Archivos exactos (rutas relativas)
-  3. Contrato y reglas exactas (firmas, campos, casos borde)
-  4. Qué NO tocar
-  5. Verificación
-- No incluyas explicaciones largas ni código repetitivo fuera del contrato.
+Strict rules for each file (for ollama-local-coder):
+- Maximum 120 lines per file.
+- Include YAML frontmatter with: `task`, `files` (1–3 exact relative paths), `verify` (exact command),
+  `web` (`true` only if recent external API lookup is needed), `web_query`, and `max_steps` (1..5).
+- Include exactly these 5 sections:
+  1. Single Goal (1–2 sentences)
+  2. Exact Files (relative paths)
+  3. Contract & Edge Cases (exact signatures, fields, edge cases)
+  4. Out of Scope (Do Not Touch)
+  5. Verification
+- Avoid long prose or unrelated code outside the contract.
 ```

@@ -5,7 +5,7 @@
   "description": "Local coding studio MCP App & CLI powered by ollama-local-mcp (14B -> 7B) with persistent dialogue sheets, N-phase plan folders, atomic SEARCH/REPLACE patching, Git rollback safety, and opt-in Tavily/Brave web research.",
   "suggestedPrompts": [
     "Open Local Coder",
-    "Export this implementation plan to planes ollama local/ for Local Coder",
+    "Export this implementation plan to local-plans/ for Local Coder",
     "Check Local Coder status and installed local models"
   ]
 }

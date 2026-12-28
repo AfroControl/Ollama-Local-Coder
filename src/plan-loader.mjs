@@ -176,22 +176,22 @@ function buildStarterPhaseContent(phaseNumber, planName) {
     'max_steps: 3',
     '---',
     '',
-    `# Fase ${phaseNumber} — ${planName}`,
+    `# Phase ${phaseNumber} — ${planName}`,
     '',
-    '## 1. Objetivo único',
-    'Describe en 1–2 frases qué debe cambiar en esta fase.',
+    '## 1. Single Goal',
+    'Describe in 1–2 sentences what should change in this phase.',
     '',
-    '## 2. Archivos exactos (1–3 archivos)',
-    '- `ruta/relativa/archivo` *(editar o crear)*',
+    '## 2. Exact Files (1–3 files)',
+    '- `relative/path/to/file` *(edit or create)*',
     '',
-    '## 3. Contrato y reglas exactas',
-    '- Firmas exactas, validaciones y casos borde.',
+    '## 3. Contract & Edge Cases',
+    '- Exact signatures, validations, and edge cases.',
     '',
-    '## 4. Qué NO tocar',
-    '- No modificar archivos fuera de la lista anterior.',
+    '## 4. Out of Scope (Do Not Touch)',
+    '- Do not modify files outside the list above.',
     '',
-    '## 5. Verificación',
-    '- Comando: `node --test` (o `./gradlew test`)',
+    '## 5. Verification',
+    '- Command: `node --test` (or `./gradlew test`)',
     '',
   ].join('\n');
 }
@@ -200,7 +200,7 @@ function buildStarterPhaseContent(phaseNumber, planName) {
  * Scaffold `<baseDir>/<planName>/` with starter phase .md files without overwriting existing ones.
  */
 export async function scaffoldPlanDirectory({
-  baseDir = 'planes ollama local',
+  baseDir = 'local-plans',
   planName,
   phasesCount = 3,
 }) {
@@ -218,7 +218,7 @@ export async function scaffoldPlanDirectory({
 
   for (let i = 1; i <= count; i += 1) {
     const padded = String(i).padStart(2, '0');
-    const filePath = path.join(planDir, `${padded}-fase-${i}.md`);
+    const filePath = path.join(planDir, `${padded}-phase-${i}.md`);
     try {
       await fs.access(filePath);
       skippedFiles.push(filePath);
@@ -238,7 +238,7 @@ export async function scaffoldPlanDirectory({
 }
 
 function slugifyPhase(text, fallback) {
-  const s = String(text || fallback || 'fase')
+  const s = String(text || fallback || 'phase')
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -254,7 +254,7 @@ function slugifyPhase(text, fallback) {
  * Intended for Gemini/Claude handoff via coder_export_plan_folder.
  */
 export async function exportPlanFolder({
-  baseDir = 'planes ollama local',
+  baseDir = 'local-plans',
   planName,
   phases,
   overwrite = false,
@@ -281,7 +281,7 @@ export async function exportPlanFolder({
   for (let i = 0; i < phases.length; i += 1) {
     const phase = phases[i] || {};
     const num = String(i + 1).padStart(padWidth, '0');
-    const slug = slugifyPhase(phase.slug || phase.title || phase.task, `fase-${i + 1}`);
+    const slug = slugifyPhase(phase.slug || phase.title || phase.task, `phase-${i + 1}`);
     const fileName = `${num}-${slug}.md`;
     const filePath = path.join(planDir, fileName);
 
@@ -315,16 +315,16 @@ export async function exportPlanFolder({
     const body = String(phase.body || '').trim()
       ? String(phase.body).trim()
       : [
-          `# ${phase.title || `Fase ${i + 1}`}`,
+          `# ${phase.title || `Phase ${i + 1}`}`,
           '',
-          '## 1. Objetivo único',
-          String(phase.task || '').trim() || `Implementar fase ${i + 1}.`,
+          '## 1. Single Goal',
+          String(phase.task || '').trim() || `Implement phase ${i + 1}.`,
           '',
-          '## 2. Archivos exactos',
-          ...(files.length > 0 ? files.map((f) => `- \`${f}\``) : ['- *(por resolver)*']),
+          '## 2. Exact Files',
+          ...(files.length > 0 ? files.map((f) => `- \`${f}\``) : ['- *(to be resolved)*']),
           '',
-          '## 5. Verificación',
-          `- Comando: \`${phase.verify || '(sin definir)'}\``,
+          '## 5. Verification',
+          `- Command: \`${phase.verify || '(not specified)'}\``,
         ].join('\n');
 
     await fs.writeFile(filePath, `${frontmatterLines.join('\n')}${body}\n`, 'utf8');

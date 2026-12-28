@@ -27,7 +27,7 @@ Open **Settings → Tools → External Tools** in Android Studio and add these 3
 - **Arguments:** `plan-dir "$FilePath$" --repo "$ProjectFileDir$" --verify "./gradlew compileDebugKotlin"`
 - **Working directory:** `$ProjectFileDir$`
 
-Right-click any source file or plan folder under `planes ollama local/` → **External Tools** to launch it.
+Right-click any source file or plan folder under `local-plans/` → **External Tools** to launch it. *(Legacy `planes ollama local/` folders are also still auto-discovered.)*
 
 ## Optional Future Path: Native JetBrains ToolWindow
 
