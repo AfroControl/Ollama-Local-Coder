@@ -25,7 +25,7 @@ git clone https://github.com/AfroControl/ollama-local-mcp.git
 git clone https://github.com/AfroControl/Ollama-Local-Coder.git
 
 # 3. Build the self-contained UI bundle (~275 KB, zero external assets)
-cd Ollama-Local-Coder/ollama-local-coder
+cd Ollama-Local-Coder
 npm install
 npm run build:ui
 
