@@ -39,16 +39,174 @@ async function refreshSessions() {
   state.sessions = res.sessions || [];
 }
 
-async function refreshPlans(repoDir?: string) {
+async function refreshPlans(repoDir?: string, baseDir?: string) {
   const targetRepo = repoDir || state.activeSession?.repoDir || state.defaultRepoDir;
-  if (!targetRepo) return;
-  const res = await transport.callTool('app_scan_plans', { repo_dir: targetRepo });
+  const targetBase = baseDir !== undefined ? baseDir : state.customPlansBaseDir;
+  if (!targetRepo && !targetBase) return;
+  const res = await transport.callTool('app_scan_plans', {
+    ...(targetRepo ? { repo_dir: targetRepo } : {}),
+    ...(targetBase ? { base_dir: targetBase } : {}),
+  });
   state.plansBaseDir = res.baseDir || '';
   state.plans = res.plans || [];
   if (!state.plans.some((p) => p.planDir === state.selectedPlanDir)) {
     state.selectedPlanDir = state.activeSession?.planDir || state.plans[0]?.planDir || '';
     state.selectedPhaseIds = [];
     state.startFromPhase = '1';
+  }
+}
+
+function basenameLabel(dirPath: string): string {
+  const parts = String(dirPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  return parts[parts.length - 1] || dirPath;
+}
+
+function normalizePath(p: string): string {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+async function browseFolder(dir: string, purpose?: 'repo' | 'plan') {
+  const activePurpose = purpose || state.folderModal?.purpose || 'repo';
+  if (!state.folderModal) {
+    state.folderModal = {
+      open: true,
+      purpose: activePurpose,
+      currentDir: dir,
+      pathDraft: dir,
+      parentDir: '',
+      homeDir: '',
+      isGitRepo: false,
+      detectedRepoRoot: '',
+      hasPlansDir: false,
+      plansDirPath: '',
+      planCount: 0,
+      planNames: [],
+      quickRoots: [],
+      entries: [],
+      loading: true,
+      error: '',
+    };
+  } else {
+    state.folderModal = {
+      ...state.folderModal,
+      open: true,
+      purpose: activePurpose,
+      loading: true,
+      error: '',
+    };
+  }
+  paint();
+  try {
+    const res = await transport.callTool('app_browse_dir', {
+      dir: dir || undefined,
+      purpose: activePurpose,
+    });
+    state.folderModal = {
+      open: true,
+      purpose: activePurpose,
+      currentDir: res.currentDir || dir,
+      pathDraft: res.currentDir || dir,
+      parentDir: res.parentDir || '',
+      homeDir: res.homeDir || '',
+      isGitRepo: Boolean(res.isGitRepo),
+      detectedRepoRoot: res.detectedRepoRoot || '',
+      hasPlansDir: Boolean(res.hasPlansDir),
+      plansDirPath: res.plansDirPath || '',
+      planCount: res.planCount || 0,
+      planNames: res.planNames || [],
+      quickRoots: res.quickRoots || [],
+      entries: res.entries || [],
+      loading: false,
+      error: res.error || '',
+    };
+  } catch (err: any) {
+    if (state.folderModal) {
+      state.folderModal = {
+        ...state.folderModal,
+        loading: false,
+        error: err?.message || String(err),
+      };
+    }
+  }
+  paint();
+}
+
+async function openFolderPicker(purpose: 'repo' | 'plan', startDir?: string) {
+  const fallback =
+    purpose === 'plan'
+      ? state.selectedPlanDir || state.plansBaseDir || state.activeSession?.repoDir || state.defaultRepoDir || ''
+      : state.activeSession?.repoDir || state.defaultRepoDir || '';
+  await browseFolder(startDir || fallback, purpose);
+}
+
+async function applyPickedFolder(rawPath: string, purpose: 'repo' | 'plan') {
+  const target = rawPath.trim();
+  if (!target) {
+    showToast('Select or enter a folder path first.', true);
+    return;
+  }
+
+  let scan = await transport.callTool('app_scan_plans', { base_dir: target });
+  if ((!scan.plans || scan.plans.length === 0) && purpose === 'repo') {
+    const repoScan = await transport.callTool('app_scan_plans', { repo_dir: target });
+    if (repoScan.plans?.length > 0 || !scan.detectedRepoRoot) {
+      scan = repoScan;
+    }
+  }
+
+  const foundPlans = Array.isArray(scan.plans) ? scan.plans : [];
+  const normTarget = normalizePath(target);
+  const resolvedRepoDir =
+    scan.detectedRepoRoot ||
+    (purpose === 'repo' ? target : state.activeSession?.repoDir || state.defaultRepoDir || target);
+
+  const defaultBase = normalizePath(`${resolvedRepoDir}/local-plans`);
+  const scanBase = normalizePath(scan.baseDir || '');
+  state.customPlansBaseDir = foundPlans.length > 0 && scanBase && scanBase !== defaultBase ? scan.baseDir : '';
+
+  const targetBaseName = basenameLabel(target).toLowerCase();
+  const switchToPlanMode =
+    purpose === 'plan' ||
+    targetBaseName === 'local-plans' ||
+    targetBaseName === 'planes ollama local' ||
+    (foundPlans.length > 0 && normalizePath(resolvedRepoDir) !== normTarget);
+
+  if (!state.activeSession) {
+    const created = await transport.callTool('app_create_session', {
+      title: basenameLabel(resolvedRepoDir) || `Sheet ${state.sessions.length + 1}`,
+      repo_dir: resolvedRepoDir,
+    });
+    state.activeSession = created.session;
+  }
+
+  const matchedPlan =
+    foundPlans.find((p: any) => normalizePath(p.planDir) === normTarget) || foundPlans[0] || null;
+  const patch: Record<string, any> = {
+    session_id: state.activeSession!.id,
+    repo_dir: resolvedRepoDir,
+  };
+  if (matchedPlan) patch.plan_dir = matchedPlan.planDir;
+  if (switchToPlanMode) patch.settings = { mode: 'plan-dir' };
+
+  await transport.callTool('app_update_session', patch);
+  state.folderModal = null;
+  state.planPathDraft = '';
+  state.selectedPhaseIds = [];
+  state.startFromPhase = '1';
+
+  await refreshSessions();
+  await loadSession(state.activeSession!.id);
+
+  // Preserve the exact scan result and matched plan selection
+  state.plans = foundPlans;
+  state.plansBaseDir = scan.baseDir || '';
+  state.selectedPlanDir = matchedPlan?.planDir || '';
+  paint();
+
+  if (foundPlans.length > 0) {
+    showToast(`Loaded ${foundPlans.length} plan${foundPlans.length === 1 ? '' : 's'} from ${basenameLabel(resolvedRepoDir)}`);
+  } else {
+    showToast(`Project set to ${basenameLabel(resolvedRepoDir)}`);
   }
 }
 
@@ -212,6 +370,30 @@ function bindInputs() {
   bindVal('lc-log-file', (v) => { state.composerLogFile = v; });
   bindVal('lc-new-plan-name', (v) => { state.newPlanName = v; });
   bindVal('lc-new-plan-phases', (v) => { state.newPlanPhases = Number.parseInt(v, 10) || 3; });
+  bindVal('lc-plan-path-input', (v) => { state.planPathDraft = v; });
+  bindVal('lc-folder-path-input', (v) => {
+    if (state.folderModal) state.folderModal.pathDraft = v;
+  });
+
+  const folderPathEl = document.getElementById('lc-folder-path-input') as HTMLInputElement | null;
+  if (folderPathEl) {
+    folderPathEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void browseFolder(folderPathEl.value.trim());
+      }
+    });
+  }
+
+  const planPathEl = document.getElementById('lc-plan-path-input') as HTMLInputElement | null;
+  if (planPathEl) {
+    planPathEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void applyPickedFolder(planPathEl.value, 'plan');
+      }
+    });
+  }
 
   const taskEl = document.getElementById('lc-task-input') as HTMLTextAreaElement | null;
   if (taskEl) {
@@ -322,10 +504,42 @@ root.addEventListener('click', async (ev) => {
     } else if (action === 'apply-repo') {
       const repoInput = document.getElementById('lc-repo-input') as HTMLInputElement | null;
       const repoDir = repoInput?.value.trim() || '';
-      if (state.activeSession && repoDir) {
-        await transport.callTool('app_update_session', { session_id: state.activeSession.id, repo_dir: repoDir });
-        await loadSession(state.activeSession.id);
+      if (repoDir) {
+        await applyPickedFolder(repoDir, 'repo');
       }
+    } else if (action === 'toggle-sidebar') {
+      state.sidebarOpen = !state.sidebarOpen;
+      paint();
+    } else if (action === 'toggle-options') {
+      state.optionsOpen = !state.optionsOpen;
+      paint();
+    } else if (action === 'open-folder-picker') {
+      const purpose = el.dataset.purpose === 'plan' ? 'plan' : 'repo';
+      await openFolderPicker(purpose);
+    } else if (action === 'close-folder-modal') {
+      if (el.classList.contains('lc-modal-backdrop') && target !== el) return;
+      state.folderModal = null;
+      paint();
+    } else if (action === 'browse-dir') {
+      const dir = el.dataset.path || '';
+      if (dir) await browseFolder(dir);
+    } else if (action === 'browse-up') {
+      if (state.folderModal?.parentDir) {
+        await browseFolder(state.folderModal.parentDir);
+      }
+    } else if (action === 'browse-go') {
+      const input = document.getElementById('lc-folder-path-input') as HTMLInputElement | null;
+      const next = input?.value.trim() || state.folderModal?.pathDraft || '';
+      if (next) await browseFolder(next);
+    } else if (action === 'pick-folder') {
+      ev.stopPropagation();
+      const picked = el.dataset.path || state.folderModal?.currentDir || '';
+      const purpose = state.folderModal?.purpose || 'repo';
+      await applyPickedFolder(picked, purpose);
+    } else if (action === 'apply-plan-path') {
+      const input = document.getElementById('lc-plan-path-input') as HTMLInputElement | null;
+      const raw = input?.value || state.planPathDraft;
+      await applyPickedFolder(raw, 'plan');
     } else if (action === 'set-mode') {
       await updateActiveSettings({ mode: el.dataset.mode as CoderMode });
     } else if (action === 'start-job') {
@@ -497,6 +711,7 @@ async function bootstrap() {
   state.loading = false;
   state.dataDir = boot.dataDir || '';
   state.defaultRepoDir = boot.defaultRepoDir || '';
+  state.recentRepos = boot.recentRepos || [];
   state.repoState = boot.repoState || null;
   state.ollama = boot.ollama || null;
   state.modelCatalog = boot.modelCatalog || null;
@@ -517,4 +732,21 @@ async function bootstrap() {
 void bootstrap().catch((err) => {
   state.loading = false;
   showToast(`Failed to start UI: ${err?.message || String(err)}`, true);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (state.folderModal?.open) {
+    state.folderModal = null;
+    paint();
+  } else if (state.diffModal?.open) {
+    state.diffModal = null;
+    paint();
+  } else if (state.modelsModalOpen) {
+    state.modelsModalOpen = false;
+    paint();
+  } else if (state.guideModal?.open) {
+    state.guideModal = { ...state.guideModal, open: false };
+    paint();
+  }
 });

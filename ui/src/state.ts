@@ -69,10 +69,45 @@ export interface PlanFolderInfo {
   }>;
 }
 
+export interface FolderEntry {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+  hasPlansDir: boolean;
+  plansDirPath: string;
+  isPlanFolder: boolean;
+}
+
+export interface FolderQuickRoot {
+  label: string;
+  path: string;
+  kind: 'recent' | 'home' | 'folder';
+}
+
+export interface FolderModalState {
+  open: boolean;
+  purpose: 'repo' | 'plan';
+  currentDir: string;
+  pathDraft: string;
+  parentDir: string;
+  homeDir: string;
+  isGitRepo: boolean;
+  detectedRepoRoot: string;
+  hasPlansDir: boolean;
+  plansDirPath: string;
+  planCount: number;
+  planNames: string[];
+  quickRoots: FolderQuickRoot[];
+  entries: FolderEntry[];
+  loading: boolean;
+  error: string;
+}
+
 export interface AppState {
   loading: boolean;
   dataDir: string;
   defaultRepoDir: string;
+  recentRepos: string[];
   repoState: any;
   ollama: any;
   modelCatalog: any;
@@ -81,10 +116,15 @@ export interface AppState {
   searchQuery: string;
   activeSession: SessionDoc | null;
   plansBaseDir: string;
+  customPlansBaseDir: string;
+  planPathDraft: string;
   plans: PlanFolderInfo[];
   selectedPlanDir: string;
   selectedPhaseIds: string[];
   startFromPhase: string;
+  sidebarOpen: boolean;
+  optionsOpen: boolean;
+  folderModal: FolderModalState | null;
   activeJobId: string | null;
   activeJobStatus: string | null;
   activeJobCursor: number;
@@ -113,6 +153,7 @@ export function createInitialState(capabilities: HostCapabilities): AppState {
     loading: true,
     dataDir: '',
     defaultRepoDir: '',
+    recentRepos: [],
     repoState: null,
     ollama: null,
     modelCatalog: null,
@@ -121,10 +162,15 @@ export function createInitialState(capabilities: HostCapabilities): AppState {
     searchQuery: '',
     activeSession: null,
     plansBaseDir: '',
+    customPlansBaseDir: '',
+    planPathDraft: '',
     plans: [],
     selectedPlanDir: '',
     selectedPhaseIds: [],
     startFromPhase: '1',
+    sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 880 : true,
+    optionsOpen: false,
+    folderModal: null,
     activeJobId: null,
     activeJobStatus: null,
     activeJobCursor: 0,
@@ -143,7 +189,7 @@ export function createInitialState(capabilities: HostCapabilities): AppState {
     diffModal: null,
     guideModal: { open: false, tab: 'start' },
     modelsModalOpen: false,
-    showTips: true,
+    showTips: false,
     toast: null,
     capabilities,
   };

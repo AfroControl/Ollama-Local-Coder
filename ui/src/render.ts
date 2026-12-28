@@ -15,6 +15,17 @@ function repoLabel(repoDir: string): string {
   return parts[parts.length - 1] || repoDir;
 }
 
+function shortModelLabel(model: string): string {
+  const raw = String(model || '').trim();
+  if (!raw) return 'auto';
+  const clean = raw.replace(/:latest$/i, '');
+  const colonIdx = clean.indexOf(':');
+  if (colonIdx !== -1 && colonIdx < clean.length - 1) {
+    return clean.slice(colonIdx + 1).toUpperCase();
+  }
+  return clean.length > 14 ? `${clean.slice(0, 12)}…` : clean;
+}
+
 function formatDiffHtml(diff: string): string {
   return String(diff || '')
     .split('\n')
@@ -69,10 +80,7 @@ function renderSidebar(state: AppState): string {
     <aside class="lc-sidebar">
       <div class="lc-brand">
         <span class="lc-brand-title">Local Coder</span>
-        <div class="lc-row" style="gap:4px">
-          <button class="lc-btn lc-btn-sm" title="Open step-by-step tutorial" data-action="open-guide">? Guide</button>
-          <button class="lc-btn lc-btn-primary lc-btn-sm" title="Create a new local dialogue sheet" data-action="new-session">+ New Sheet</button>
-        </div>
+        <button class="lc-btn lc-btn-primary lc-btn-sm" title="Create a new local dialogue sheet" data-action="new-session">+ New</button>
       </div>
       <div class="lc-sidebar-controls">
         <input class="lc-input" id="lc-search" placeholder="Search sheets..." value="${esc(state.searchQuery)}" />
@@ -94,24 +102,50 @@ function renderTopbar(state: AppState): string {
   const ollamaOk = Boolean(state.ollama?.ok);
   const activeCode = s?.settings?.codeModel || state.ollama?.roleModels?.code || '7B';
   const activeVerify = s?.settings?.verifyModel || state.ollama?.roleModels?.verify || '14B';
-  const roleLabel = ollamaOk
-    ? `Ollama OK · ${activeCode} / ${activeVerify}`
-    : 'Ollama offline';
-  const gitPill = state.repoState?.isGitRepo
-    ? `<span class="lc-pill ${state.repoState.isDirty ? 'warn' : 'ok'}" title="Git working tree status">${esc(state.repoState.branch || 'HEAD')}${state.repoState.isDirty ? ' (dirty)' : ' (clean)'}</span>`
-    : `<span class="lc-pill" title="Current directory is not a Git repository">no git</span>`;
+  const modelPillText = ollamaOk
+    ? `${shortModelLabel(activeCode)} / ${shortModelLabel(activeVerify)}`
+    : 'Offline';
+  const repoDir = s?.repoDir || state.defaultRepoDir || '';
+  const branchText = state.repoState?.isGitRepo
+    ? `${state.repoState.branch || 'HEAD'}${state.repoState.isDirty ? '*' : ''}`
+    : repoDir
+      ? 'no git'
+      : '';
+  const branchDotClass = state.repoState?.isGitRepo
+    ? state.repoState.isDirty
+      ? 'warn'
+      : 'ok'
+    : '';
+  const activeOptionsCount = [
+    Boolean(s?.settings?.verifyCmd?.trim()),
+    Boolean(s?.settings?.dryRun),
+    Boolean(s?.settings?.web),
+    Boolean(s?.settings?.autoApprove),
+    mode === 'plan-dir' && Boolean(s?.settings?.continueOnError),
+  ].filter(Boolean).length;
 
   return `
     <header class="lc-topbar">
-      <div class="lc-row">
-        <input class="lc-input lc-row-grow" id="lc-repo-input" title="Absolute path to the Git repository Local Coder will work in" placeholder="/path/to/repository" value="${esc(s?.repoDir || state.defaultRepoDir)}" />
-        <button class="lc-btn lc-btn-sm" title="Load Git status and scan plans in this repository" data-action="apply-repo">Load</button>
-        ${gitPill}
-        <button class="lc-btn lc-btn-sm" title="Configure local Ollama models for this sheet" data-action="open-models">⚙ Models</button>
-        <span class="lc-pill ${ollamaOk ? 'ok' : 'err'}" title="Active models: Fast Editor / Architect">${esc(roleLabel)}</span>
-        <button class="lc-btn lc-btn-sm" title="View accumulated changes on the local-coder/* branch" data-action="open-diff" ${s?.repoDir ? '' : 'disabled'}>View Diff</button>
+      <div class="lc-topbar-row">
+        <div class="lc-topbar-left">
+          <button class="lc-icon-btn" title="${state.sidebarOpen ? 'Hide sheets sidebar' : 'Show sheets sidebar'}" data-action="toggle-sidebar">☰</button>
+          <button class="lc-project-btn" title="${esc(repoDir || 'Click to choose a project folder')}" data-action="open-folder-picker" data-purpose="repo">
+            <span>📁</span>
+            <span class="lc-project-name">${esc(repoDir ? repoLabel(repoDir) : 'Select project…')}</span>
+            ${branchText ? `<span class="lc-project-branch"><span class="lc-status-dot ${branchDotClass}"></span>${esc(branchText)}</span>` : ''}
+          </button>
+          <button class="lc-btn lc-btn-sm" title="Browse for a project repository" data-action="open-folder-picker" data-purpose="repo">Browse…</button>
+        </div>
+        <div class="lc-topbar-right">
+          <button class="lc-pill-btn ${ollamaOk ? 'ok' : 'err'}" title="Configure local Ollama models (${esc(activeCode)} / ${esc(activeVerify)})" data-action="open-models">
+            <span class="lc-status-dot ${ollamaOk ? 'ok' : 'err'}"></span>
+            <span>${esc(modelPillText)}</span>
+          </button>
+          <button class="lc-btn lc-btn-sm" title="View accumulated changes on the local-coder/* branch" data-action="open-diff" ${repoDir ? '' : 'disabled'}>Diff</button>
+          <button class="lc-icon-btn" title="Open step-by-step tutorial" data-action="open-guide">?</button>
+        </div>
       </div>
-      <div class="lc-row">
+      <div class="lc-topbar-row">
         <div class="lc-mode-bar">
           ${(['run', 'plan-dir', 'test', 'fix'] as const)
             .map((m) => {
@@ -123,17 +157,27 @@ function renderTopbar(state: AppState): string {
                     : m === 'test'
                       ? 'Generate and verify unit tests'
                       : 'Diagnose and fix an error from a .log file';
-              return `<button class="lc-mode-btn ${mode === m ? 'active' : ''}" title="${title}" data-action="set-mode" data-mode="${m}">${m === 'run' ? 'Run' : m === 'plan-dir' ? 'Plan Dir' : m === 'test' ? 'Tests (14B)' : 'Fix Log'}</button>`;
+              return `<button class="lc-mode-btn ${mode === m ? 'active' : ''}" title="${title}" data-action="set-mode" data-mode="${m}">${m === 'run' ? 'Run' : m === 'plan-dir' ? 'Plan Dir' : m === 'test' ? 'Tests' : 'Fix Log'}</button>`;
             })
             .join('')}
         </div>
-        <input class="lc-input" style="max-width:220px" id="lc-verify-input" title="Verification command run after each patch (e.g. node --test, ./gradlew test). Rolls back after 3 failures." placeholder="Verify cmd (e.g. npm test)" value="${esc(s?.settings?.verifyCmd || '')}" />
-        <label class="lc-toggle" title="Simulate plan and patches without creating a branch or editing files"><input type="checkbox" id="lc-opt-dry" ${s?.settings?.dryRun ? 'checked' : ''} /> Dry Run</label>
-        <label class="lc-toggle" title="Search docs/errors via Tavily or Brave Search API (requires API key)"><input type="checkbox" id="lc-opt-web" ${s?.settings?.web ? 'checked' : ''} /> Web</label>
-        <label class="lc-toggle" title="Execute the proposed plan without pausing for manual approval"><input type="checkbox" id="lc-opt-auto" ${s?.settings?.autoApprove ? 'checked' : ''} /> Auto-approve</label>
-        ${state.capabilities.canUpdateModelContext && s ? `<button class="lc-btn lc-btn-sm" title="Attach this sheet summary to the parent chat" data-action="attach-context">Attach to chat</button>` : ''}
-        ${state.capabilities.canMessage && s ? `<button class="lc-btn lc-btn-sm" title="Send this sheet summary to the parent chat" data-action="send-to-host">Send to chat</button>` : ''}
+        <button class="lc-btn lc-btn-sm ${state.optionsOpen ? 'lc-btn-active' : ''}" title="Show or hide run options" data-action="toggle-options">
+          ⚙ Options${activeOptionsCount > 0 ? ` <span class="lc-count-badge">${activeOptionsCount}</span>` : ''}
+        </button>
       </div>
+      ${
+        state.optionsOpen
+          ? `<div class="lc-options-drawer">
+              <input class="lc-input lc-options-verify" id="lc-verify-input" title="Verification command run after each patch (e.g. node --test, ./gradlew test)" placeholder="Verify cmd (e.g. npm test)" value="${esc(s?.settings?.verifyCmd || '')}" />
+              <label class="lc-toggle" title="Simulate plan and patches without creating a branch or editing files"><input type="checkbox" id="lc-opt-dry" ${s?.settings?.dryRun ? 'checked' : ''} /> Dry Run</label>
+              <label class="lc-toggle" title="Search docs/errors via Tavily or Brave Search API (requires API key)"><input type="checkbox" id="lc-opt-web" ${s?.settings?.web ? 'checked' : ''} /> Web</label>
+              <label class="lc-toggle" title="Execute the proposed plan without pausing for manual approval"><input type="checkbox" id="lc-opt-auto" ${s?.settings?.autoApprove ? 'checked' : ''} /> Auto-approve</label>
+              ${mode === 'plan-dir' ? `<label class="lc-toggle" title="Keep running subsequent phases if one phase fails"><input type="checkbox" id="lc-opt-continue" ${s?.settings?.continueOnError ? 'checked' : ''} /> Continue on error</label>` : ''}
+              ${state.capabilities.canUpdateModelContext && s ? `<button class="lc-btn lc-btn-sm" title="Attach this sheet summary to the parent chat" data-action="attach-context">Attach</button>` : ''}
+              ${state.capabilities.canMessage && s ? `<button class="lc-btn lc-btn-sm" title="Send this sheet summary to the parent chat" data-action="send-to-host">Send</button>` : ''}
+            </div>`
+          : ''
+      }
     </header>
   `;
 }
@@ -238,29 +282,10 @@ function renderMessage(msg: any, state: AppState): string {
 
 function renderEmptySuggestions(): string {
   return `
-    <div class="lc-quick-grid">
-      <button class="lc-quick-card" data-action="quick-dry-run">
-        <strong>1. Try Dry Run</strong>
-        <span>Simulate a Run task without modifying files or branches.</span>
-      </button>
-      <button class="lc-quick-card" data-action="quick-plan-dir">
-        <strong>2. Run N-Phase Plan</strong>
-        <span>Load a folder from <code>local-plans/</code> and pick phases.</span>
-      </button>
-      <button class="lc-quick-card" data-action="quick-tests">
-        <strong>3. Generate Unit Tests</strong>
-        <span>Use your architect model to draft and verify tests.</span>
-      </button>
-      <button class="lc-quick-card" data-action="quick-models">
-        <strong>4. Configure Local Models</strong>
-        <span>Inspect installed Ollama models and assign roles.</span>
-      </button>
-    </div>
-    <div class="lc-tip-box" style="justify-content:center;flex-wrap:wrap;gap:8px;margin-top:8px">
-      <span>Follow updates or contribute code on GitHub:</span>
-      <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/Ollama-Local-Coder" style="color:var(--lc-accent-text);font-weight:600">Ollama-Local-Coder ↗</a>
-      <span>·</span>
-      <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/ollama-local-mcp" style="color:var(--lc-accent-text)">MCP Server ↗</a>
+    <div class="lc-quick-pills">
+      <button class="lc-btn" data-action="open-folder-picker" data-purpose="plan">📂 Browse Plan Folder</button>
+      <button class="lc-btn" data-action="quick-dry-run">Dry Run Task</button>
+      <button class="lc-btn" data-action="quick-models">⚙ Models</button>
     </div>
   `;
 }
@@ -270,13 +295,12 @@ function renderTimeline(state: AppState): string {
   if (!s) {
     return `
       <div class="lc-timeline">
-        <div class="lc-empty" style="max-width:600px">
-          <h3>Welcome to Local Coder</h3>
-          <p>Create a <strong>local dialogue sheet</strong> to run scoped tasks, N-phase plans from <code>local-plans/</code>, unit tests, or log-driven bug fixes at zero cloud token cost.</p>
+        <div class="lc-empty">
+          <h3>Local Coder</h3>
+          <p>Create a dialogue sheet to run local tasks or N-phase plans from <code>local-plans/</code>.</p>
           ${renderEmptySuggestions()}
-          <div class="lc-row" style="justify-content:center;margin-top:8px">
-            <button class="lc-btn lc-btn-primary" data-action="new-session">+ Create First Sheet</button>
-            <button class="lc-btn" data-action="open-guide">? Open Tutorial</button>
+          <div class="lc-row" style="justify-content:center;margin-top:12px">
+            <button class="lc-btn lc-btn-primary" data-action="new-session">+ New Sheet</button>
           </div>
         </div>
       </div>
@@ -297,8 +321,8 @@ function renderTimeline(state: AppState): string {
     <div class="lc-timeline" id="lc-timeline">
       ${
         msgs ||
-        `<div class="lc-empty" style="max-width:600px">
-          <p><strong>Sheet ready.</strong> Load your repository above or pick a quick start:</p>
+        `<div class="lc-empty">
+          <p>Pick a folder or start a task below.</p>
           ${renderEmptySuggestions()}
         </div>`
       }
@@ -308,9 +332,7 @@ function renderTimeline(state: AppState): string {
 }
 
 function renderModeTip(state: AppState, mode: string): string {
-  if (!state.showTips) {
-    return `<div style="display:flex;justify-content:flex-end"><button class="lc-icon-btn" data-action="toggle-tips">Show tips</button></div>`;
-  }
+  if (!state.showTips) return '';
   const tips: Record<string, string> = {
     run: 'Tip (Run): works best on 1–3 files with a clear Verify cmd. Try Dry Run first to preview the plan.',
     'plan-dir': 'Tip (Plan Dir): split large plans into N short .md files (<=120 lines) inside local-plans/. Use "From phase N" to resume.',
@@ -320,10 +342,7 @@ function renderModeTip(state: AppState, mode: string): string {
   return `
     <div class="lc-tip-box">
       <span>💡 ${esc(tips[mode] || tips.run)}</span>
-      <span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap">
-        <a href="#" data-action="open-link" data-url="https://github.com/AfroControl/Ollama-Local-Coder" title="Follow updates or contribute code on GitHub" style="color:var(--lc-accent-text)">GitHub ↗</a>
-        <button class="lc-icon-btn" title="Hide suggestion boxes" data-action="toggle-tips">Hide</button>
-      </span>
+      <button class="lc-icon-btn" title="Hide tips" data-action="toggle-tips">Hide</button>
     </div>
   `;
 }
@@ -339,6 +358,35 @@ function renderComposer(state: AppState): string {
   const busy = Boolean(state.activeJobId);
 
   if (mode === 'plan-dir') {
+    const newPlanForm = state.showNewPlanForm
+      ? `<div class="lc-row">
+          <input class="lc-input lc-row-grow" id="lc-new-plan-name" placeholder="Full plan name" value="${esc(state.newPlanName)}" />
+          <input class="lc-input" style="max-width:90px" type="number" min="1" max="20" id="lc-new-plan-phases" value="${state.newPlanPhases}" />
+          <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="create-plan">Create</button>
+        </div>`
+      : '';
+
+    if (state.plans.length === 0) {
+      return `
+        <div class="lc-composer">
+          ${renderModeTip(state, mode)}
+          <div class="lc-plan-empty">
+            <div class="lc-plan-empty-title">Select a plan folder</div>
+            <div class="lc-plan-empty-sub">Browse to your repo, a <code>local-plans/</code> directory, or a specific plan folder.</div>
+            <div class="lc-row">
+              <button class="lc-btn lc-btn-primary" data-action="open-folder-picker" data-purpose="plan">📂 Browse Folder…</button>
+              <button class="lc-btn lc-btn-sm" data-action="toggle-new-plan">+ New plan</button>
+            </div>
+            ${newPlanForm}
+            <div class="lc-row">
+              <input class="lc-input lc-row-grow" id="lc-plan-path-input" placeholder="Or paste path (e.g. /home/.../local-plans/)" value="${esc(state.planPathDraft)}" />
+              <button class="lc-btn lc-btn-sm" data-action="apply-plan-path">Load</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     const selectedPlan = getSelectedPlan(state);
     const planOptions = state.plans
       .map(
@@ -364,7 +412,7 @@ function renderComposer(state: AppState): string {
     const fromOptions = (selectedPlan?.phases || [])
       .map(
         (ph) =>
-          `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>From phase ${ph.index} (${esc(ph.fileName)})</option>`
+          `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>From phase ${ph.index}</option>`
       )
       .join('');
 
@@ -372,23 +420,16 @@ function renderComposer(state: AppState): string {
       <div class="lc-composer">
         ${renderModeTip(state, mode)}
         <div class="lc-row">
-          <select class="lc-select lc-row-grow" id="lc-plan-select">${planOptions || '<option value="">(no plans in local-plans/)</option>'}</select>
-          <select class="lc-select" style="max-width:210px" id="lc-from-phase">${fromOptions || '<option value="1">From phase 1</option>'}</select>
-          <button class="lc-btn lc-btn-sm" data-action="rescan-plans">Refresh</button>
-          <button class="lc-btn lc-btn-sm" data-action="toggle-new-plan">+ New plan</button>
+          <select class="lc-select lc-row-grow" id="lc-plan-select">${planOptions}</select>
+          <button class="lc-btn lc-btn-sm" title="Browse for another plan folder" data-action="open-folder-picker" data-purpose="plan">Browse…</button>
+          <button class="lc-icon-btn" title="Rescan plan folder" data-action="rescan-plans">↻</button>
+          <button class="lc-icon-btn" title="Create a new plan folder" data-action="toggle-new-plan">+</button>
         </div>
-        ${
-          state.showNewPlanForm
-            ? `<div class="lc-row">
-                <input class="lc-input lc-row-grow" id="lc-new-plan-name" placeholder="Full plan name" value="${esc(state.newPlanName)}" />
-                <input class="lc-input" style="max-width:90px" type="number" min="1" max="20" id="lc-new-plan-phases" value="${state.newPlanPhases}" />
-                <button class="lc-btn lc-btn-ok lc-btn-sm" data-action="create-plan">Create</button>
-              </div>`
-            : ''
-        }
+        ${selectedPlan ? `<div class="lc-plan-path-caption" title="${esc(selectedPlan.planDir)}">${esc(selectedPlan.planDir)}</div>` : ''}
+        ${newPlanForm}
         ${selectedPlan ? `<div class="lc-plan-picker">${phaseRows}</div>` : ''}
         <div class="lc-row" style="justify-content:space-between">
-          <label class="lc-toggle"><input type="checkbox" id="lc-opt-continue" ${s.settings.continueOnError ? 'checked' : ''} /> Continue if a phase fails</label>
+          <select class="lc-select" style="width:auto;min-width:130px" id="lc-from-phase" title="Resume starting from phase N">${fromOptions || '<option value="1">From phase 1</option>'}</select>
           <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy || !selectedPlan ? 'disabled' : ''}>Run Plan</button>
         </div>
       </div>
@@ -626,9 +667,97 @@ function renderModelsModal(state: AppState): string {
   `;
 }
 
+function renderFolderModal(state: AppState): string {
+  const fm = state.folderModal;
+  if (!fm?.open) return '';
+
+  const title = fm.purpose === 'plan' ? 'Choose Plan Folder' : 'Choose Project Folder';
+  const chips = fm.quickRoots
+    .map((r) => {
+      const icon = r.kind === 'recent' ? '🕒' : r.kind === 'home' ? '⌂' : '📁';
+      return `<button class="lc-folder-chip" title="${esc(r.path)}" data-action="browse-dir" data-path="${esc(r.path)}">${icon} ${esc(r.label)}</button>`;
+    })
+    .join('');
+
+  const highlightRow =
+    fm.hasPlansDir && fm.plansDirPath
+      ? `<button class="lc-folder-row-highlight" data-action="browse-dir" data-path="${esc(fm.plansDirPath)}">
+          <span>📂 Open <strong>${esc(repoLabel(fm.plansDirPath))}/</strong> directly</span>
+          <span class="lc-pill ok">${fm.planCount} plan${fm.planCount === 1 ? '' : 's'}</span>
+        </button>`
+      : '';
+
+  const entryRows = fm.entries
+    .map((entry) => {
+      const badges = [
+        entry.hasPlansDir ? '<span class="lc-pill lc-pill-accent">plans</span>' : '',
+        entry.isPlanFolder ? '<span class="lc-pill ok">plan</span>' : '',
+        entry.isGitRepo ? '<span class="lc-pill">git</span>' : '',
+      ]
+        .filter(Boolean)
+        .join('');
+      return `
+        <div class="lc-folder-row">
+          <button class="lc-folder-nav" data-action="browse-dir" data-path="${esc(entry.path)}" title="${esc(entry.path)}">
+            <span class="lc-folder-icon">📁</span>
+            <span class="lc-folder-name">${esc(entry.name)}</span>
+            <span class="lc-folder-badges">${badges}</span>
+          </button>
+          <button class="lc-btn lc-btn-sm" data-action="pick-folder" data-path="${esc(entry.path)}">Select</button>
+        </div>
+      `;
+    })
+    .join('');
+
+  let footerSummary = `Folder: ${repoLabel(fm.currentDir)}`;
+  if (fm.planCount > 0) {
+    const repoSuffix = fm.detectedRepoRoot ? ` · repo: ${repoLabel(fm.detectedRepoRoot)}` : '';
+    footerSummary = `✓ ${fm.planCount} plan${fm.planCount === 1 ? '' : 's'} found${repoSuffix}`;
+  } else if (fm.isGitRepo) {
+    footerSummary = '✓ Git repo ready';
+  } else if (fm.detectedRepoRoot) {
+    footerSummary = `Inside repo: ${repoLabel(fm.detectedRepoRoot)}`;
+  }
+
+  return `
+    <div class="lc-modal-backdrop" data-action="close-folder-modal">
+      <div class="lc-modal lc-folder-modal" data-stop="1">
+        <div class="lc-modal-head">
+          <strong>${title}</strong>
+          <button class="lc-btn lc-btn-sm" data-action="close-folder-modal">✕</button>
+        </div>
+        <div class="lc-modal-body lc-folder-body">
+          ${chips ? `<div class="lc-folder-chips">${chips}</div>` : ''}
+          <div class="lc-row">
+            <button class="lc-btn lc-btn-sm" data-action="browse-up" ${fm.parentDir ? '' : 'disabled'}>↑ Up</button>
+            <input class="lc-input lc-row-grow" id="lc-folder-path-input" value="${esc(fm.pathDraft)}" placeholder="/path/to/folder" />
+            <button class="lc-btn lc-btn-sm" data-action="browse-go">Go</button>
+          </div>
+          ${fm.error ? `<div class="lc-folder-error">${esc(fm.error)}</div>` : ''}
+          <div class="lc-folder-list">
+            ${highlightRow}
+            ${
+              fm.loading
+                ? '<div class="lc-folder-empty">Loading folders…</div>'
+                : entryRows || '<div class="lc-folder-empty">No subfolders here.</div>'
+            }
+          </div>
+        </div>
+        <div class="lc-modal-foot">
+          <span class="lc-folder-summary" title="${esc(fm.currentDir)}">${esc(footerSummary)}</span>
+          <div class="lc-row" style="gap:6px">
+            <button class="lc-btn lc-btn-sm" data-action="close-folder-modal">Cancel</button>
+            <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="pick-folder" data-path="${esc(fm.currentDir)}" ${fm.currentDir ? '' : 'disabled'}>Use This Folder</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderApp(root: HTMLElement, state: AppState): void {
   root.innerHTML = `
-    <div class="lc-shell">
+    <div class="lc-shell ${state.sidebarOpen ? '' : 'sidebar-collapsed'}">
       ${renderSidebar(state)}
       <main class="lc-main">
         ${renderTopbar(state)}
@@ -639,6 +768,7 @@ export function renderApp(root: HTMLElement, state: AppState): void {
     ${renderDiffModal(state)}
     ${renderGuideModal(state)}
     ${renderModelsModal(state)}
+    ${renderFolderModal(state)}
     ${state.toast ? `<div class="lc-toast ${state.toast.isError ? 'err' : ''}">${esc(state.toast.text)}</div>` : ''}
   `;
   const timeline = document.getElementById('lc-timeline');

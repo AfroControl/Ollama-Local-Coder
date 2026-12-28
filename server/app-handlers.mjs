@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { inspectRepo } from '../src/git-guard.mjs';
@@ -304,6 +305,19 @@ export const APP_TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'app_browse_dir',
+    description: 'App-only browse local directories to pick a Git repository or plan folder.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dir: { type: 'string' },
+        purpose: { type: 'string', enum: ['repo', 'plan'] },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function probeOllamaStatus(mcpClientFactory, defaultRepoDir) {
@@ -327,48 +341,134 @@ async function probeOllamaStatus(mcpClientFactory, defaultRepoDir) {
   }
 }
 
+const DEFAULT_PLANS_FOLDER = 'local-plans';
+const LEGACY_PLANS_FOLDER = 'planes ollama local';
+
+async function pathExists(targetPath) {
+  try {
+    await fs.stat(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isDirectory(targetPath) {
+  try {
+    const st = await fs.stat(targetPath);
+    return st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function findNearestGitRoot(startDir) {
+  let cur = path.resolve(startDir);
+  for (let i = 0; i < 15; i += 1) {
+    if (await pathExists(path.join(cur, '.git'))) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return '';
+}
+
+async function findPlansSubdir(dirPath) {
+  for (const name of [DEFAULT_PLANS_FOLDER, LEGACY_PLANS_FOLDER]) {
+    const candidate = path.join(dirPath, name);
+    if (await isDirectory(candidate)) return candidate;
+  }
+  return '';
+}
+
+async function hasNumberedPhaseFiles(dirPath) {
+  let entries;
+  try {
+    entries = await fs.readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  const parentName = path.basename(path.dirname(path.resolve(dirPath))).toLowerCase();
+  const insidePlansDir = parentName === DEFAULT_PLANS_FOLDER || parentName === LEGACY_PLANS_FOLDER;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const name = entry.name;
+    if (!/\.md$/i.test(name)) continue;
+    if (/^\d+[-_\s].+\.md$/i.test(name)) return true;
+    if (insidePlansDir && !/^(readme|report)\.md$/i.test(name) && !name.startsWith('.') && !name.startsWith('_')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function tryLoadSinglePlan(dirPath) {
+  try {
+    const loaded = await loadPlanDirectory(dirPath);
+    if (!loaded.phases || loaded.phases.length === 0) return null;
+    return {
+      planName: loaded.planName,
+      planDir: loaded.planDir,
+      phaseCount: loaded.phases.length,
+      phases: loaded.phases.map((p, idx) => ({
+        index: idx + 1,
+        id: p.id,
+        fileName: p.fileName,
+        title: p.title,
+        task: p.task,
+        files: p.files,
+        verify: p.verify,
+        web: p.web,
+        maxSteps: p.maxSteps,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function scanPlansUnder(baseDir) {
   const resolvedBase = path.resolve(baseDir);
   let entries;
   try {
     entries = await fs.readdir(resolvedBase, { withFileTypes: true });
   } catch {
-    return { baseDir: resolvedBase, exists: false, plans: [] };
+    return {
+      baseDir: resolvedBase,
+      exists: false,
+      plans: [],
+      detectedRepoRoot: await findNearestGitRoot(resolvedBase),
+    };
   }
 
   const plans = [];
+  const seen = new Set();
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const planDir = path.join(resolvedBase, entry.name);
-    try {
-      const loaded = await loadPlanDirectory(planDir);
-      plans.push({
-        planName: loaded.planName,
-        planDir: loaded.planDir,
-        phaseCount: loaded.phases.length,
-        phases: loaded.phases.map((p, idx) => ({
-          index: idx + 1,
-          id: p.id,
-          fileName: p.fileName,
-          title: p.title,
-          task: p.task,
-          files: p.files,
-          verify: p.verify,
-          web: p.web,
-          maxSteps: p.maxSteps,
-        })),
-      });
-    } catch {
-      // Skip folders without valid .md phases
+    const loaded = await tryLoadSinglePlan(planDir);
+    if (loaded && !seen.has(loaded.planDir)) {
+      seen.add(loaded.planDir);
+      plans.push(loaded);
+    }
+  }
+
+  if (plans.length === 0 || (await hasNumberedPhaseFiles(resolvedBase))) {
+    const selfPlan = await tryLoadSinglePlan(resolvedBase);
+    if (selfPlan && !seen.has(selfPlan.planDir)) {
+      seen.add(selfPlan.planDir);
+      plans.push(selfPlan);
     }
   }
 
   plans.sort((a, b) => a.planName.localeCompare(b.planName, undefined, { numeric: true, sensitivity: 'base' }));
-  return { baseDir: resolvedBase, exists: true, plans };
+  return {
+    baseDir: resolvedBase,
+    exists: true,
+    plans,
+    detectedRepoRoot: await findNearestGitRoot(resolvedBase),
+  };
 }
-
-const DEFAULT_PLANS_FOLDER = 'local-plans';
-const LEGACY_PLANS_FOLDER = 'planes ollama local';
 
 function resolvePlansBaseDir({ repo_dir, base_dir }, defaultRepoDir) {
   if (base_dir && String(base_dir).trim()) return path.resolve(String(base_dir).trim());
@@ -377,15 +477,20 @@ function resolvePlansBaseDir({ repo_dir, base_dir }, defaultRepoDir) {
 }
 
 async function scanPlansWithLegacy({ repo_dir, base_dir }, defaultRepoDir) {
-  const primary = resolvePlansBaseDir({ repo_dir, base_dir }, defaultRepoDir);
   if (base_dir && String(base_dir).trim()) {
-    return scanPlansUnder(primary);
+    return scanPlansUnder(path.resolve(String(base_dir).trim()));
   }
-  const root = repo_dir || defaultRepoDir || process.cwd();
-  const legacy = path.join(path.resolve(root), LEGACY_PLANS_FOLDER);
-  const [primaryInfo, legacyInfo] = await Promise.all([
+  const rootPath = path.resolve(repo_dir || defaultRepoDir || process.cwd());
+  const baseName = path.basename(rootPath).toLowerCase();
+  if (baseName === DEFAULT_PLANS_FOLDER || baseName === LEGACY_PLANS_FOLDER) {
+    return scanPlansUnder(rootPath);
+  }
+  const primary = path.join(rootPath, DEFAULT_PLANS_FOLDER);
+  const legacy = path.join(rootPath, LEGACY_PLANS_FOLDER);
+  const [primaryInfo, legacyInfo, detectedRepoRoot] = await Promise.all([
     scanPlansUnder(primary),
     scanPlansUnder(legacy),
+    findNearestGitRoot(rootPath),
   ]);
   const seen = new Set();
   const plans = [];
@@ -395,11 +500,16 @@ async function scanPlansWithLegacy({ repo_dir, base_dir }, defaultRepoDir) {
       plans.push(p);
     }
   }
+  if (plans.length === 0 && (await hasNumberedPhaseFiles(rootPath))) {
+    const selfPlan = await tryLoadSinglePlan(rootPath);
+    if (selfPlan) plans.push(selfPlan);
+  }
   plans.sort((a, b) => a.planName.localeCompare(b.planName, undefined, { numeric: true, sensitivity: 'base' }));
   return {
     baseDir: primaryInfo.baseDir,
     exists: primaryInfo.exists || legacyInfo.exists,
     plans,
+    detectedRepoRoot,
   };
 }
 
@@ -619,6 +729,131 @@ export function createAppHandlers({
         endLine: end,
         totalLines: lines.length,
         content: slice,
+      };
+    },
+
+    async app_browse_dir(args = {}) {
+      const homeDir = os.homedir();
+      const requested = typeof args.dir === 'string' && args.dir.trim()
+        ? path.resolve(args.dir.trim())
+        : (defaultRepoDir && (await isDirectory(defaultRepoDir)) ? path.resolve(defaultRepoDir) : homeDir);
+
+      let currentDir = requested;
+      for (let i = 0; i < 15; i += 1) {
+        if (await isDirectory(currentDir)) break;
+        const parent = path.dirname(currentDir);
+        if (parent === currentDir) {
+          currentDir = homeDir;
+          break;
+        }
+        currentDir = parent;
+      }
+
+      const parentCandidate = path.dirname(currentDir);
+      const parentDir = parentCandidate === currentDir ? '' : parentCandidate;
+
+      // Build quick-access root chips
+      const quickRoots = [];
+      const seenRoots = new Set();
+      const pushRoot = (label, dirPath, kind) => {
+        const resolved = path.resolve(dirPath);
+        if (seenRoots.has(resolved)) return;
+        seenRoots.add(resolved);
+        quickRoots.push({ label, path: resolved, kind });
+      };
+
+      try {
+        const allSessions = await sessionStore.listSessions({ includeAll: true });
+        let recentCount = 0;
+        for (const s of allSessions) {
+          if (!s.repoDir || recentCount >= 6) continue;
+          if (await isDirectory(s.repoDir)) {
+            const before = seenRoots.size;
+            pushRoot(path.basename(s.repoDir) || s.repoDir, s.repoDir, 'recent');
+            if (seenRoots.size > before) recentCount += 1;
+          }
+        }
+      } catch {
+        // Ignore session listing failures
+      }
+
+      pushRoot('Home', homeDir, 'home');
+      for (const name of ['Documentos', 'Documents', 'Projects', 'projects', 'workspace', 'Desktop']) {
+        const candidate = path.join(homeDir, name);
+        if (await isDirectory(candidate)) {
+          pushRoot(name, candidate, 'folder');
+        }
+      }
+
+      let rawEntries = [];
+      let readError = '';
+      try {
+        rawEntries = await fs.readdir(currentDir, { withFileTypes: true });
+      } catch (err) {
+        readError = err?.message || 'Unable to read directory';
+      }
+
+      const dirNames = rawEntries
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+        .slice(0, 150);
+
+      const entries = await Promise.all(
+        dirNames.map(async (name) => {
+          const fullPath = path.join(currentDir, name);
+          const [isGitRepo, plansDirPath, isPlanFolder] = await Promise.all([
+            pathExists(path.join(fullPath, '.git')),
+            findPlansSubdir(fullPath),
+            hasNumberedPhaseFiles(fullPath),
+          ]);
+          return {
+            name,
+            path: fullPath,
+            isGitRepo,
+            hasPlansDir: Boolean(plansDirPath),
+            plansDirPath,
+            isPlanFolder,
+          };
+        })
+      );
+
+      const [isGitRepo, detectedRepoRoot, plansDirPath, selfHasPhases] = await Promise.all([
+        pathExists(path.join(currentDir, '.git')),
+        findNearestGitRoot(currentDir),
+        findPlansSubdir(currentDir),
+        hasNumberedPhaseFiles(currentDir),
+      ]);
+      const hasPlansDir = Boolean(plansDirPath);
+      const currentName = path.basename(currentDir).toLowerCase();
+      const isNamedPlansDir = currentName === DEFAULT_PLANS_FOLDER || currentName === LEGACY_PLANS_FOLDER;
+
+      let planCount = 0;
+      let planNames = [];
+      if (hasPlansDir) {
+        const preview = await scanPlansUnder(plansDirPath);
+        planCount = preview.plans.length;
+        planNames = preview.plans.slice(0, 5).map((p) => p.planName);
+      } else if (isNamedPlansDir || selfHasPhases) {
+        const preview = await scanPlansUnder(currentDir);
+        planCount = preview.plans.length;
+        planNames = preview.plans.slice(0, 5).map((p) => p.planName);
+      }
+
+      return {
+        ok: true,
+        currentDir,
+        parentDir,
+        homeDir,
+        isGitRepo,
+        detectedRepoRoot,
+        hasPlansDir,
+        plansDirPath,
+        planCount,
+        planNames,
+        quickRoots,
+        entries,
+        ...(readError ? { error: readError } : {}),
       };
     },
   };

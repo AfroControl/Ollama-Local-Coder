@@ -94,7 +94,7 @@ test('MCP App server implements SEP-1865 resources, entrypoints, app-only visibi
     assert.ok(eps.some((e) => e.type === 'aux_pane' && e.hideFloatingComposer === true));
 
     const appOnlyTools = toolsRes.tools.filter((t) => t.name.startsWith('app_'));
-    assert.equal(appOnlyTools.length, 14);
+    assert.equal(appOnlyTools.length, 15);
     for (const tool of appOnlyTools) {
       assert.deepEqual(tool._meta.ui.visibility, ['app']);
     }
@@ -131,6 +131,66 @@ test('MCP App server implements SEP-1865 resources, entrypoints, app-only visibi
     assert.equal(scan.structuredContent.plans.length, 2);
     assert.ok(scan.structuredContent.plans.some((p) => p.planName === 'Cloud Handoff Plan'));
     assert.ok(scan.structuredContent.plans.some((p) => p.planName === 'Legacy Plan'));
+
+    // Smart plan resolution: passing <repo>/local-plans, a single plan folder, or repo_dir=<repo>/local-plans
+    await fs.mkdir(path.join(repoDir, '.git'), { recursive: true });
+    const localPlansDir = path.join(repoDir, 'local-plans');
+    const singlePlanDir = exp.structuredContent.planDir;
+
+    const scanBase = await client.request('tools/call', {
+      name: 'app_scan_plans',
+      arguments: { base_dir: localPlansDir },
+    });
+    assert.equal(scanBase.structuredContent.plans.length, 1);
+    assert.equal(scanBase.structuredContent.plans[0].planName, 'Cloud Handoff Plan');
+    assert.equal(scanBase.structuredContent.detectedRepoRoot, repoDir);
+
+    const scanSingle = await client.request('tools/call', {
+      name: 'app_scan_plans',
+      arguments: { base_dir: singlePlanDir },
+    });
+    assert.equal(scanSingle.structuredContent.plans.length, 1);
+    assert.equal(scanSingle.structuredContent.plans[0].planName, 'Cloud Handoff Plan');
+    assert.equal(scanSingle.structuredContent.detectedRepoRoot, repoDir);
+
+    const scanRepoAsPlans = await client.request('tools/call', {
+      name: 'app_scan_plans',
+      arguments: { repo_dir: localPlansDir },
+    });
+    assert.equal(scanRepoAsPlans.structuredContent.plans.length, 1);
+    assert.equal(scanRepoAsPlans.structuredContent.plans[0].planName, 'Cloud Handoff Plan');
+    assert.equal(scanRepoAsPlans.structuredContent.detectedRepoRoot, repoDir);
+
+    // Visual folder browser: parent dir shows repo with git + plans badges; local-plans shows plan folder
+    const browseParent = await client.request('tools/call', {
+      name: 'app_browse_dir',
+      arguments: { dir: tmpDir, purpose: 'plan' },
+    });
+    assert.equal(browseParent.structuredContent.ok, true);
+    assert.ok(Array.isArray(browseParent.structuredContent.quickRoots));
+    const repoEntry = browseParent.structuredContent.entries.find((e) => e.name === 'repo');
+    assert.ok(repoEntry);
+    assert.equal(repoEntry.isGitRepo, true);
+    assert.equal(repoEntry.hasPlansDir, true);
+    assert.equal(repoEntry.plansDirPath, localPlansDir);
+
+    const browseRepo = await client.request('tools/call', {
+      name: 'app_browse_dir',
+      arguments: { dir: repoDir, purpose: 'plan' },
+    });
+    assert.equal(browseRepo.structuredContent.isGitRepo, true);
+    assert.equal(browseRepo.structuredContent.hasPlansDir, true);
+    assert.equal(browseRepo.structuredContent.detectedRepoRoot, repoDir);
+    assert.equal(browseRepo.structuredContent.planCount, 1);
+
+    const browsePlans = await client.request('tools/call', {
+      name: 'app_browse_dir',
+      arguments: { dir: localPlansDir, purpose: 'plan' },
+    });
+    assert.equal(browsePlans.structuredContent.detectedRepoRoot, repoDir);
+    const planEntry = browsePlans.structuredContent.entries.find((e) => e.name === 'Cloud Handoff Plan');
+    assert.ok(planEntry);
+    assert.equal(planEntry.isPlanFolder, true);
 
     // Session lifecycle
     const created = await client.request('tools/call', {
