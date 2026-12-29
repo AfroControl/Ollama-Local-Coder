@@ -57,7 +57,7 @@ export const APP_TOOL_DEFINITIONS = [
     name: 'coder_export_plan_folder',
     title: 'Export Plan Folder',
     description:
-      'Export an N-phase implementation plan into "local-plans/<Plan Name>/01-...md .. NN-...md" so Local Coder can run it locally phase by phase.',
+      'Export an N-phase implementation plan into "local-plans/<Plan Name>/01-...md .. NN-...md" so Local Coder can run it locally phase by phase. Sizing for 7B/14B: 1-2 files per phase, never combine two >500-line files in one phase, separate new-file creation from large-file wiring, and keep web=false for internal-only phases.',
     inputSchema: {
       type: 'object',
       properties: {

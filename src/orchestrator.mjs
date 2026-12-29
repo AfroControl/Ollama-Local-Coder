@@ -112,6 +112,98 @@ export async function resolveVerifyCwd(repoDir, parsedVerify) {
   return absPath;
 }
 
+export async function resolveVerifyCommandForStep({
+  repoDir,
+  parsedVerify,
+  effectiveVerifyStr = '',
+  remainingSteps = [],
+}) {
+  if (!parsedVerify || !Array.isArray(remainingSteps) || remainingSteps.length === 0) {
+    return { parsedVerify, displayCommand: effectiveVerifyStr, deferred: false };
+  }
+
+  const futureMissing = [];
+  const seen = new Set();
+  for (const st of remainingSteps) {
+    for (const rel of Array.isArray(st?.files) ? st.files : []) {
+      const clean = normalizeRelScopePath(rel);
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      try {
+        await fs.access(path.resolve(repoDir, clean));
+      } catch {
+        futureMissing.push(clean);
+      }
+    }
+  }
+
+  if (futureMissing.length === 0) {
+    return { parsedVerify, displayCommand: effectiveVerifyStr, deferred: false };
+  }
+
+  const args = Array.isArray(parsedVerify.args) ? parsedVerify.args : [];
+  const referencesMissingFutureFile = futureMissing.some((rel) => {
+    const base = path.posix.basename(rel);
+    const stem = base.replace(/\.[^.]+$/, '');
+    const lowerRel = rel.toLowerCase();
+    const lowerBase = base.toLowerCase();
+    const lowerStem = stem.toLowerCase();
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = String(args[i] || '').replace(/\\/g, '/').toLowerCase();
+      if (!arg) continue;
+      if (arg === lowerRel || arg.endsWith(`/${lowerRel}`) || arg === lowerBase || arg.endsWith(`/${lowerBase}`)) {
+        return true;
+      }
+      if (lowerStem && (arg === lowerStem || arg.endsWith(`.${lowerStem}`))) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  if (!referencesMissingFutureFile) {
+    return { parsedVerify, displayCommand: effectiveVerifyStr, deferred: false };
+  }
+
+  if (/gradlew(\.bat)?$/i.test(String(parsedVerify.command || ''))) {
+    const compileArgs = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = String(args[i] || '');
+      if (arg === '--tests') {
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith('--tests=')) {
+        continue;
+      }
+      const unitMatch = arg.match(/^(.*):test([A-Za-z0-9]+)UnitTest$/);
+      if (unitMatch) {
+        compileArgs.push(`${unitMatch[1]}:compile${unitMatch[2]}Kotlin`);
+        continue;
+      }
+      const modTestMatch = arg.match(/^(.*):test$/);
+      if (modTestMatch) {
+        compileArgs.push(`${modTestMatch[1]}:compileKotlin`);
+        continue;
+      }
+      if (arg === 'test') {
+        compileArgs.push('compileKotlin');
+        continue;
+      }
+      compileArgs.push(arg);
+    }
+    if (compileArgs.length > 0) {
+      return {
+        parsedVerify: { ...parsedVerify, args: compileArgs },
+        displayCommand: [parsedVerify.command, ...compileArgs].join(' '),
+        deferred: true,
+      };
+    }
+  }
+
+  return { parsedVerify: null, displayCommand: '', deferred: true };
+}
+
 function isNoOpStepDescription(desc) {
   return /\b(ensure|verify|confirm|keep|leave)\b.{0,120}\b(no changes?|unchanged|untouched|unmodified|not modified|remains?\s+unchanged)\b/i.test(
     String(desc || '')
@@ -505,6 +597,23 @@ export async function runOrchestratedTask(options) {
     }
   }
 
+  // Build explicit target list (including brand-new files not yet on disk)
+  const explicitTargets = [];
+  const seenExplicit = new Set();
+  for (const rawFp of Array.isArray(explicitFiles) ? explicitFiles : []) {
+    const clean = normalizeRelScopePath(rawFp);
+    if (!clean || clean.startsWith('..') || path.isAbsolute(clean) || seenExplicit.has(clean)) continue;
+    seenExplicit.add(clean);
+    let exists = false;
+    try {
+      await fs.access(path.resolve(repoDir, clean));
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    explicitTargets.push({ path: clean, exists });
+  }
+
   // Stage 3: Plan (14B, strict JSON)
   emit('plan_start', { model: verifyModel });
   const planPrompt = [
@@ -514,6 +623,9 @@ export async function runOrchestratedTask(options) {
     verifyCmd
       ? `Required verify command (copy verbatim into verify_command): ${verifyCmd}`
       : 'Suggest a safe verify_command (e.g. "node --test", "./gradlew test", "pytest") or empty string if none applies.',
+    explicitTargets.length > 0
+      ? `Required target files from task/phase spec (COPY these EXACT relative paths verbatim — do NOT invent alternative packages or directories, and do NOT add steps for files outside this list):\n${explicitTargets.map((t) => `- ${t.path} (${t.exists ? 'existing file — use action: "edit"' : 'NEW file — use action: "create"'})`).join('\n')}`
+      : '',
     `Resolved candidate files:\n${discovery.files.map((f) => `- ${f}`).join('\n') || '(none)'}`,
     discovery.knownPaths.length > 0
       ? `Known repository paths (sample):\n${discovery.knownPaths.slice(0, 80).join('\n')}`
@@ -550,7 +662,7 @@ export async function runOrchestratedTask(options) {
   if (isAborted()) return makeCancelledReport();
 
   const rawPlan = parseGeneratedJson(planRes, 'Plan generator');
-  const normalizedSteps = (Array.isArray(rawPlan.steps) ? rawPlan.steps : [])
+  let normalizedSteps = (Array.isArray(rawPlan.steps) ? rawPlan.steps : [])
     .slice(0, Math.max(1, maxSteps))
     .map((s, idx) => ({
       description: String(s.description || `Step ${idx + 1}`).trim(),
@@ -560,6 +672,47 @@ export async function runOrchestratedTask(options) {
     .filter((s) => s.files.length > 0)
     .filter((s) => !(s.action === 'edit' && isNoOpStepDescription(s.description)))
     .map((s, idx) => ({ id: idx + 1, ...s }));
+
+  // Remap hallucinated basenames and drop extraneous steps when explicitFiles are provided
+  if (explicitTargets.length > 0 && normalizedSteps.length > 0) {
+    const explicitSet = new Set(explicitTargets.map((t) => t.path));
+    const existsByPath = new Map(explicitTargets.map((t) => [t.path, t.exists]));
+    const baseCounts = new Map();
+    const byBasename = new Map();
+    for (const t of explicitTargets) {
+      const base = path.posix.basename(t.path).toLowerCase();
+      baseCounts.set(base, (baseCounts.get(base) || 0) + 1);
+      byBasename.set(base, t.path);
+    }
+    for (const [base, count] of baseCounts.entries()) {
+      if (count > 1) byBasename.delete(base);
+    }
+
+    const remapped = normalizedSteps
+      .map((s) => {
+        const seenStepFiles = new Set();
+        const mappedFiles = [];
+        for (const fp of s.files) {
+          const norm = normalizeRelScopePath(fp);
+          const candidate = explicitSet.has(norm)
+            ? norm
+            : byBasename.get(path.posix.basename(norm).toLowerCase()) || norm;
+          if (explicitSet.has(candidate) && !seenStepFiles.has(candidate)) {
+            seenStepFiles.add(candidate);
+            mappedFiles.push(candidate);
+          }
+        }
+        if (mappedFiles.length === 0) return null;
+        const allNew = mappedFiles.every((fp) => existsByPath.get(fp) === false);
+        const action = allNew && s.action === 'edit' ? 'create' : s.action;
+        return { ...s, action, files: mappedFiles };
+      })
+      .filter(Boolean);
+
+    if (remapped.length > 0) {
+      normalizedSteps = remapped.map((s, idx) => ({ ...s, id: idx + 1 }));
+    }
+  }
 
   if (normalizedSteps.length === 0) {
     return {
@@ -627,7 +780,8 @@ export async function runOrchestratedTask(options) {
   // Stage 5: Implement & Verify loop (7B x2 -> 14B x1 -> rollback)
   let committedSteps = 0;
 
-  for (const step of plan.steps) {
+  for (let stepIdx = 0; stepIdx < plan.steps.length; stepIdx += 1) {
+    const step = plan.steps[stepIdx];
     if (isAborted()) {
       blockedReason = 'Cancelled by user.';
       return makeCancelledReport(blockedReason);
@@ -787,18 +941,31 @@ export async function runOrchestratedTask(options) {
         break;
       }
 
-      // Verify step when verify command is configured
-      if (parsedVerify) {
-        emit('verify_start', { stepId: step.id, attempt, command: effectiveVerifyStr });
+      // Verify step when verify command is configured (defer missing future-step test filters)
+      const stepVerify = await resolveVerifyCommandForStep({
+        repoDir,
+        parsedVerify,
+        effectiveVerifyStr,
+        remainingSteps: plan.steps.slice(stepIdx + 1),
+      });
+      if (stepVerify.deferred) {
+        emit('verify_deferred', {
+          stepId: step.id,
+          originalCommand: effectiveVerifyStr,
+          effectiveCommand: stepVerify.displayCommand || '(skipped until test file is created)',
+        });
+      }
+      if (stepVerify.parsedVerify) {
+        emit('verify_start', { stepId: step.id, attempt, command: stepVerify.displayCommand });
         let verifyRes;
         try {
-          const verifyCwd = await resolveVerifyCwd(repoDir, parsedVerify);
+          const verifyCwd = await resolveVerifyCwd(repoDir, stepVerify.parsedVerify);
           verifyRes = await mcpClient.callToolJson(
             'ollama_run_and_triage',
             {
               cwd: verifyCwd,
-              command: parsedVerify.command,
-              args: parsedVerify.args,
+              command: stepVerify.parsedVerify.command,
+              args: stepVerify.parsedVerify.args,
               think: false,
               num_ctx: numCtx,
             },
@@ -827,7 +994,7 @@ export async function runOrchestratedTask(options) {
           });
           const triageText = JSON.stringify(verifyRes?.triage || verifyRes, null, 2);
           lastError = verifyRes?.triage?.primary_error || 'Verification command failed';
-          feedback = `Verification failed (${effectiveVerifyStr}):\n${triageText}`;
+          feedback = `Verification failed (${stepVerify.displayCommand}):\n${triageText}`;
           emit('step_attempt_failed', {
             stepId: step.id,
             attempt,

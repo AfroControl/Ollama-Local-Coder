@@ -783,6 +783,58 @@ root.addEventListener('click', async (ev) => {
       const full = state.activeSession?.repoDir ? `${state.activeSession.repoDir}/${file}` : file;
       const ok = await transport.openFile(full);
       if (!ok) showToast(`File: ${full}`);
+    } else if (action === 'escalate-to-cloud') {
+      if (!state.activeSession) return;
+      const msgId = el.dataset.msgId || '';
+      const targetMsg =
+        (msgId && state.activeSession.messages.find((m) => m.id === msgId)) ||
+        [...state.activeSession.messages].reverse().find((m) => m.kind === 'report' || m.kind === 'error');
+      const r = targetMsg?.payload || {};
+      const branch = r.branch?.branch || state.activeSession.activeBranch || 'n/a';
+      const repoDir = state.activeSession.repoDir || state.defaultRepoDir || 'n/a';
+      const planDir = r.planDir || state.activeSession.planDir || state.selectedPlanDir || '';
+      const results = Array.isArray(r.results) ? r.results : [];
+      const donePhases = results
+        .filter((ph: any) => ph.status === 'completed')
+        .map((ph: any) => ph.fileName || ph.id);
+      const failedPhase = results.find((ph: any) => ph.status === 'failed' || ph.status === 'partial');
+      const allSteps = Array.isArray(failedPhase?.steps) ? failedPhase.steps : Array.isArray(r.steps) ? r.steps : [];
+      const committedSteps = allSteps
+        .filter((st: any) => st.status === 'committed')
+        .map((st: any) => `#${st.id}: ${st.description || ''} (${(st.touchedFiles || []).join(', ')})`);
+      const failedStep = allSteps.find((st: any) => st.status === 'rolled_back' || st.status === 'failed');
+
+      const activePlan = state.plans.find((p) => p.planDir === planDir);
+      const nextPhaseIdx = (() => {
+        if (!activePlan || !failedPhase) return '';
+        const idx = activePlan.phases.findIndex((p) => p.id === failedPhase.id || p.fileName === failedPhase.fileName);
+        if (idx >= 0 && idx + 1 < activePlan.phases.length) {
+          return String(activePlan.phases[idx + 1].index);
+        }
+        return '';
+      })();
+
+      const lines = [
+        `Local Coder unblock request — sheet "${state.activeSession.title}"`,
+        `- Repo: ${repoDir}`,
+        `- Branch: ${branch}`,
+        ...(planDir ? [`- Plan folder: ${planDir}`] : []),
+        ...(donePhases.length > 0 ? [`- Completed phases: ${donePhases.join(', ')}`] : []),
+        ...(failedPhase ? [`- Blocked phase: ${failedPhase.fileName || failedPhase.id} (${failedPhase.status})`] : []),
+        ...(committedSteps.length > 0 ? [`- Already committed steps in blocked phase: ${committedSteps.join('; ')}`] : []),
+        ...(failedStep
+          ? [
+              `- Failed step: #${failedStep.id} ${failedStep.description || ''}`.trim(),
+              ...(failedStep.touchedFiles?.length ? [`- Step files: ${failedStep.touchedFiles.join(', ')}`] : []),
+              `- Error: ${failedStep.error || failedPhase?.blockedReason || r.blockedReason || 'unknown error'}`,
+            ]
+          : [`- Error: ${failedPhase?.blockedReason || r.blockedReason || targetMsg?.text || 'unknown error'}`]),
+        ...(nextPhaseIdx ? [`- Next phase after unblock: From phase ${nextPhaseIdx}`] : []),
+        '',
+        `Please unblock ONLY the failed step above on branch "${branch}" without redoing already-committed work, verify it compiles/passes tests, commit locally on this branch (do not push) so the working tree stays clean, and tell me which phase to resume in Local Coder.`,
+      ];
+      const ok = await transport.sendMessageToHost(lines.join('\n'));
+      showToast(ok ? 'Sent unblock handoff to cloud chat.' : 'Not available on this surface.', !ok);
     } else if (action === 'attach-context' || action === 'send-to-host') {
       if (!state.activeSession) return;
       const isLiveJob =

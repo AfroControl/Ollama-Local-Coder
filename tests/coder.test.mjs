@@ -15,6 +15,7 @@ import { OllamaMcpClient } from '../src/mcp-client.mjs';
 import {
   formatNumberedFileSnippet,
   parseCommandString,
+  resolveVerifyCommandForStep,
   resolveVerifyCwd,
   runOrchestratedTask,
 } from '../src/orchestrator.mjs';
@@ -988,6 +989,123 @@ test('11. orchestrator filters no-op plan steps and blocks out-of-scope patch op
     assert.ok(events.some((e) => e.stage === 'step_attempt_failed' && e.phase === 'scope'));
     assert.equal(await fs.readFile(path.join(repoDir, 'src/a.mjs'), 'utf8'), 'export const a = 10;\n');
     assert.equal(await fs.readFile(path.join(repoDir, 'src/other.mjs'), 'utf8'), 'export const other = 3;\n');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('12. resolveVerifyCommandForStep defers missing future-step test filters until created', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-defer-verify-'));
+  try {
+    const gradleVerify = parseCommandString('./gradlew :app:testDebugUnitTest --tests "com.example.FooTest"');
+    const remaining = [{ id: 3, files: ['app/src/test/java/com/example/FooTest.kt'] }];
+
+    const deferredGradle = await resolveVerifyCommandForStep({
+      repoDir: dir,
+      parsedVerify: gradleVerify,
+      effectiveVerifyStr: './gradlew :app:testDebugUnitTest --tests "com.example.FooTest"',
+      remainingSteps: remaining,
+    });
+    assert.equal(deferredGradle.deferred, true);
+    assert.equal(deferredGradle.parsedVerify.command, './gradlew');
+    assert.deepEqual(deferredGradle.parsedVerify.args, [':app:compileDebugKotlin']);
+
+    // Once the test file exists on disk, run the full original --tests command
+    const testFile = path.join(dir, 'app/src/test/java/com/example/FooTest.kt');
+    await fs.mkdir(path.dirname(testFile), { recursive: true });
+    await fs.writeFile(testFile, 'class FooTest\n', 'utf8');
+    const readyGradle = await resolveVerifyCommandForStep({
+      repoDir: dir,
+      parsedVerify: gradleVerify,
+      effectiveVerifyStr: './gradlew :app:testDebugUnitTest --tests "com.example.FooTest"',
+      remainingSteps: remaining,
+    });
+    assert.equal(readyGradle.deferred, false);
+    assert.deepEqual(readyGradle.parsedVerify.args, gradleVerify.args);
+
+    // Non-Gradle missing test file skips verification on intermediate steps
+    const nodeVerify = parseCommandString('node --test tests/new.test.mjs');
+    const deferredNode = await resolveVerifyCommandForStep({
+      repoDir: dir,
+      parsedVerify: nodeVerify,
+      effectiveVerifyStr: 'node --test tests/new.test.mjs',
+      remainingSteps: [{ id: 2, files: ['tests/new.test.mjs'] }],
+    });
+    assert.equal(deferredNode.deferred, true);
+    assert.equal(deferredNode.parsedVerify, null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('13. orchestrator shows new explicitFiles in planPrompt, remaps hallucinated paths, and drops extra steps', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-explicit-remap-'));
+  try {
+    const repoDir = path.join(dir, 'repo');
+    await fs.mkdir(repoDir, { recursive: true });
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    await fs.writeFile(path.join(repoDir, 'build.gradle.kts'), '// gradle\n', 'utf8');
+    await execFileAsync('git', ['add', '.'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    let planPromptSeen = '';
+    const mockMcp = {
+      async callToolJson(tool, args) {
+        if (tool === 'ollama_status') {
+          return { roleModels: { code: 'qwen2.5-coder:7b', verify: 'qwen2.5-coder:14b' } };
+        }
+        if (tool === 'ollama_repo_map') return { map: 'build.gradle.kts (1L)' };
+        if (tool === 'ollama_extract') return { found: true, answer: 'gradle', excerpts: [] };
+        if (tool === 'ollama_generate') {
+          if (args.format?.properties?.steps) {
+            planPromptSeen = args.prompt;
+            return {
+              parsed: {
+                summary: 'Create NewService',
+                verify_command: '',
+                steps: [
+                  { id: 1, description: 'Create NewService.kt', files: ['src/com/example/NewService.kt'], action: 'create' },
+                  { id: 2, description: 'Tweak build script', files: ['build.gradle.kts'], action: 'edit' },
+                ],
+              },
+            };
+          }
+          return {
+            parsed: {
+              operations: [
+                { type: 'create', path: 'src/pkg/alpha/NewService.kt', content: 'package pkg.alpha\nclass NewService\n' },
+              ],
+              notes: 'created',
+            },
+          };
+        }
+        if (tool === 'ollama_review_changes') {
+          return { model: 'qwen2.5-coder:14b', llm_review: { risk_level: 'low', summary: 'ok' } };
+        }
+        throw new Error(`Unexpected mock tool: ${tool}`);
+      },
+    };
+
+    const report = await runOrchestratedTask({
+      mcpClient: mockMcp,
+      repoDir,
+      task: 'Create NewService',
+      explicitFiles: ['src/pkg/alpha/NewService.kt'],
+      yes: true,
+    });
+
+    assert.match(planPromptSeen, /src\/pkg\/alpha\/NewService\.kt/);
+    assert.match(planPromptSeen, /NEW file/);
+    assert.equal(report.status, 'completed');
+    assert.equal(report.plan.steps.length, 1);
+    assert.deepEqual(report.plan.steps[0].files, ['src/pkg/alpha/NewService.kt']);
+    assert.equal(
+      await fs.readFile(path.join(repoDir, 'src/pkg/alpha/NewService.kt'), 'utf8'),
+      'package pkg.alpha\nclass NewService\n'
+    );
+    await assert.rejects(() => fs.access(path.join(repoDir, 'src/com/example/NewService.kt')));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

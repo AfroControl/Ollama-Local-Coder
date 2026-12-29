@@ -531,6 +531,13 @@ function renderMessage(msg: any, state: AppState): string {
           ${renderProgressChecklist(r.progress, state.lang, false)}
         </details>`
       : '';
+    const unblockAction =
+      (r.status === 'failed' || r.status === 'partial') && state.capabilities.canSendMessage
+        ? `<div class="lc-row" style="margin-top:8px;align-items:center;gap:8px">
+            <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="escalate-to-cloud" data-msg-id="${esc(msg.id || '')}">☁ Unblock in Cloud</button>
+            <span style="font-size:11px;color:var(--lc-text-3)">Sends the failed phase/step to chat so the cloud agent fixes just the blocker and Local Coder resumes.</span>
+          </div>`
+        : '';
     return `
       <div class="lc-msg">
         <div class="lc-msg-header"><strong>${esc(t(state.lang, 'result'))} (${esc(r.mode || 'run')})</strong>${statusPill(r.status || 'completed')}</div>
@@ -538,6 +545,7 @@ function renderMessage(msg: any, state: AppState): string {
         ${r.blockedReason ? `<div style="color:var(--lc-err);margin-top:4px">${esc(r.blockedReason)}</div>` : ''}
         ${risk ? `<div style="margin-top:6px"><strong>14B Review:</strong> ${statusPill(risk)} ${esc(r.review.llm_review.summary || '')}</div>` : ''}
         ${collapsedProgress}
+        ${unblockAction}
         ${r.diffStat ? `<pre class="lc-pre">${esc(r.diffStat)}</pre>` : ''}
       </div>
     `;

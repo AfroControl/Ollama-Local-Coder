@@ -21,6 +21,8 @@ local-coder plan-dir "local-plans/<Full Plan Name>" --repo /path/to/repo --verif
 
 ---
 
+> **Sizing for Local 7B/14B Models:** Aim for **1–2 files per phase** (max 3 if brand-new or `< 300` lines). **Never combine two `> 500`-line files in the same phase**, separate creating new classes/DAOs from wiring into large existing files, and keep `web: false` unless researching an external library/API.
+
 ## Phase `.md` Template
 
 Copy this structure into each phase file (`01-...md`, `02-...md`, etc.). Files named `README.md`, `REPORT.md`, or starting with `_` / `.` are ignored automatically.
