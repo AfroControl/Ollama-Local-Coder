@@ -68,78 +68,102 @@ export async function searchWeb({
   maxResults = 4,
   timeoutMs = 15000,
   fetchImpl = fetch,
+  abortSignal = null,
 }) {
   const cleanQuery = String(query || '').trim();
   if (!cleanQuery) {
     throw new Error('Web search query cannot be empty.');
   }
   const limit = Math.max(1, Math.min(8, maxResults));
-  const signal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
+  const controller = new AbortController();
+  const timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
+  timeoutTimer.unref?.();
+  const onExternalAbort = () => controller.abort();
+  if (abortSignal) {
+    if (abortSignal.aborted) {
+      clearTimeout(timeoutTimer);
+      controller.abort();
+    } else {
+      abortSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const signal = controller.signal;
 
-  let items = [];
-  if (provider === 'tavily') {
-    const res = await fetchImpl('https://api.tavily.com/search', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        api_key: apiKey,
-        query: cleanQuery,
-        search_depth: 'basic',
-        max_results: limit,
-        include_answer: false,
-        include_raw_content: false,
-      }),
-      signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Tavily search failed (${res.status}).`);
-    }
-    const data = await res.json();
-    const rawResults = Array.isArray(data?.results) ? data.results : [];
-    items = rawResults.slice(0, limit).map((r) => ({
-      title: stripHtmlAndNoise(r?.title || '', 160),
-      url: String(r?.url || '').trim(),
-      snippet: stripHtmlAndNoise(r?.content || '', 1500),
-    }));
-  } else if (provider === 'brave') {
-    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(cleanQuery)}&count=${limit}`;
-    const res = await fetchImpl(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'X-Subscription-Token': apiKey,
-      },
-      signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Brave search failed (${res.status}).`);
-    }
-    const data = await res.json();
-    const rawResults = Array.isArray(data?.web?.results) ? data.web.results : [];
-    items = rawResults.slice(0, limit).map((r) => {
-      const extra = Array.isArray(r?.extra_snippets) ? r.extra_snippets.join(' ') : '';
-      return {
+  try {
+    let items = [];
+    if (provider === 'tavily') {
+      const res = await fetchImpl('https://api.tavily.com/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_key: apiKey,
+          query: cleanQuery,
+          search_depth: 'basic',
+          max_results: limit,
+          include_answer: false,
+          include_raw_content: false,
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Tavily search failed (${res.status}).`);
+      }
+      const data = await res.json();
+      const rawResults = Array.isArray(data?.results) ? data.results : [];
+      items = rawResults.slice(0, limit).map((r) => ({
         title: stripHtmlAndNoise(r?.title || '', 160),
         url: String(r?.url || '').trim(),
-        snippet: stripHtmlAndNoise(`${r?.description || ''} ${extra}`, 1500),
-      };
-    });
-  } else {
-    throw new Error(`Unsupported web search provider: "${provider}"`);
-  }
+        snippet: stripHtmlAndNoise(r?.content || '', 1500),
+      }));
+    } else if (provider === 'brave') {
+      const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(cleanQuery)}&count=${limit}`;
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Subscription-Token': apiKey,
+        },
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Brave search failed (${res.status}).`);
+      }
+      const data = await res.json();
+      const rawResults = Array.isArray(data?.web?.results) ? data.web.results : [];
+      items = rawResults.slice(0, limit).map((r) => {
+        const extra = Array.isArray(r?.extra_snippets) ? r.extra_snippets.join(' ') : '';
+        return {
+          title: stripHtmlAndNoise(r?.title || '', 160),
+          url: String(r?.url || '').trim(),
+          snippet: stripHtmlAndNoise(`${r?.description || ''} ${extra}`, 1500),
+        };
+      });
+    } else {
+      throw new Error(`Unsupported web search provider: "${provider}"`);
+    }
 
-  // Enforce global 8,000-char cap across combined snippets
-  let totalChars = 0;
-  const capped = [];
-  for (const item of items) {
-    if (!item.url && !item.snippet) continue;
-    const remaining = 8000 - totalChars;
-    if (remaining <= 0) break;
-    const snippet = item.snippet.length > remaining ? `${item.snippet.slice(0, remaining - 1)}…` : item.snippet;
-    totalChars += snippet.length;
-    capped.push({ ...item, snippet });
+    // Enforce global 8,000-char cap across combined snippets
+    let totalChars = 0;
+    const capped = [];
+    for (const item of items) {
+      if (!item.url && !item.snippet) continue;
+      const remaining = 8000 - totalChars;
+      if (remaining <= 0) break;
+      const snippet = item.snippet.length > remaining ? `${item.snippet.slice(0, remaining - 1)}…` : item.snippet;
+      totalChars += snippet.length;
+      capped.push({ ...item, snippet });
+    }
+    return capped;
+  } finally {
+    clearTimeout(timeoutTimer);
+    if (abortSignal) {
+      try {
+        abortSignal.removeEventListener('abort', onExternalAbort);
+      } catch {
+        // Ignore
+      }
+    }
   }
-  return capped;
 }
 
 function parseSummaryJson(res) {
@@ -193,6 +217,7 @@ export async function runWebResearch({
   env = process.env,
   fetchImpl = fetch,
   maxResults = 4,
+  abortSignal = null,
 }) {
   const resolved = detectWebProvider(env, provider);
   if (!resolved) {
@@ -213,6 +238,7 @@ export async function runWebResearch({
     apiKey: resolved.apiKey,
     maxResults,
     fetchImpl,
+    abortSignal,
   });
 
   if (results.length === 0) {

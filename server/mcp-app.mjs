@@ -36,11 +36,12 @@ async function readAppHtml() {
 }
 
 const sessionStore = new SessionStore(process.env.OLLAMA_CODER_DATA_DIR || '');
-const mcpClientFactory = async ({ allowedRoots = [], onProgress = null } = {}) => {
+const mcpClientFactory = async ({ allowedRoots = [], onProgress = null, abortSignal = null } = {}) => {
   const client = new OllamaMcpClient({
     serverPath: process.env.OLLAMA_MCP_SERVER_PATH || undefined,
     allowedRoots,
     onProgress,
+    abortSignal,
   });
   await client.initialize();
   return client;

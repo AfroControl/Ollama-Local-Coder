@@ -67,6 +67,7 @@ function defaultSettings(overrides = {}) {
     numCtx: 8192,
     maxSteps: 5,
     maxMinutes: 15,
+    planMaxMinutes: 0,
     codeModel: '',
     verifyModel: '',
     ...overrides,

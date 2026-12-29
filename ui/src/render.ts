@@ -374,11 +374,12 @@ function renderLiveProgressCard(state: AppState): string {
   const lang = state.lang;
   const progress = state.activeProgress;
   const status = state.activeJobStatus || 'running';
+  const isAwaiting = status === 'awaiting_approval';
   const startedIso = progress?.startedAt || state.activeStartedAt;
   const elapsedMs = startedIso ? Math.max(0, Date.now() - Date.parse(startedIso)) : 0;
 
   let headTitle = t(lang, 'working');
-  if (status === 'awaiting_approval') headTitle = t(lang, 'awaitingApproval');
+  if (isAwaiting) headTitle = t(lang, 'awaitingApproval');
   else if (status === 'cancelling') headTitle = t(lang, 'cancelling');
   else if (progress?.mode === 'plan-dir' && progress?.phases?.length) {
     const activePhase = progress.phases.find((p: any) => p.status === 'running');
@@ -411,20 +412,35 @@ function renderLiveProgressCard(state: AppState): string {
         </div>`
       : '';
 
+  const awaitingBar = isAwaiting
+    ? `<div class="lc-await-actions">
+        <div class="lc-await-text">${esc(state.pendingPlan?.summary || t(lang, 'approvalPrompt'))}</div>
+        <div class="lc-row" style="gap:8px">
+          <button class="lc-btn lc-btn-ok" data-action="approve-plan" data-job="${esc(state.activeJobId)}">${esc(t(lang, 'approveBranch'))}</button>
+          <button class="lc-btn lc-btn-danger" data-action="reject-plan" data-job="${esc(state.activeJobId)}">${esc(t(lang, 'cancel'))}</button>
+        </div>
+      </div>`
+    : '';
+
   return `
-    <div class="lc-live-card">
+    <div class="lc-live-card ${isAwaiting ? 'awaiting' : ''}">
       <div class="lc-live-head">
         <div class="lc-live-title-group">
-          <span class="lc-spinner"></span>
+          ${isAwaiting ? '<span class="lc-await-icon">⏸</span>' : '<span class="lc-spinner"></span>'}
           <strong class="lc-live-title">${esc(headTitle)}</strong>
           <span class="lc-live-timer" id="lc-live-timer">${esc(formatDuration(elapsedMs))}</span>
         </div>
         <div class="lc-row" style="gap:8px">
-          <span class="lc-pulse-badge"><span class="lc-pulse-dot"></span>${esc(t(lang, 'activeBadge'))}</span>
-          <button class="lc-btn lc-btn-danger lc-btn-sm" data-action="cancel-job" data-job="${esc(state.activeJobId)}">${esc(t(lang, 'cancel'))}</button>
+          ${
+            isAwaiting
+              ? `<span class="lc-pill warn">${esc(t(lang, 'actionRequired'))}</span>`
+              : `<span class="lc-pulse-badge"><span class="lc-pulse-dot"></span>${esc(t(lang, 'activeBadge'))}</span>
+                 <button class="lc-btn lc-btn-danger lc-btn-sm" data-action="cancel-job" data-job="${esc(state.activeJobId)}">${esc(t(lang, 'cancel'))}</button>`
+          }
         </div>
       </div>
       <div class="lc-live-sub">${esc(stageLine)}</div>
+      ${awaitingBar}
       ${progress ? renderProgressChecklist(progress, lang, true) : ''}
       ${
         totalEvents > 0
@@ -862,6 +878,7 @@ function renderModelsModal(state: AppState): string {
   const curCode = s?.settings?.codeModel || '';
   const curVerify = s?.settings?.verifyModel || '';
   const curCtx = s?.settings?.numCtx || 8192;
+  const curPlanMinutes = s?.settings?.planMaxMinutes || 0;
 
   const modelOpts = (selected: string) =>
     `<option value="">(MCP server auto default)</option>` +
@@ -907,6 +924,12 @@ function renderModelsModal(state: AppState): string {
                   <label style="width:140px"><strong>num_ctx:</strong>
                     <select class="lc-select" id="lc-model-ctx">
                       ${[4096, 8192, 16384].map((n) => `<option value="${n}" ${curCtx === n ? 'selected' : ''}>${n}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label style="width:190px"><strong>Plan budget (min):</strong>
+                    <select class="lc-select" id="lc-model-plan-minutes">
+                      <option value="0" ${curPlanMinutes === 0 ? 'selected' : ''}>Auto (10m × phase, min 45m)</option>
+                      ${[30, 60, 90, 120, 180, 240].map((m) => `<option value="${m}" ${curPlanMinutes === m ? 'selected' : ''}>${m} min</option>`).join('')}
                     </select>
                   </label>
                 </div>
@@ -1022,7 +1045,21 @@ function renderFolderModal(state: AppState): string {
   `;
 }
 
+let lastRenderedSessionId = '';
+
 export function renderApp(root: HTMLElement, state: AppState): void {
+  const prevTimeline = document.getElementById('lc-timeline');
+  const prevActivityLog = root.querySelector('.lc-activity-log') as HTMLElement | null;
+  const sessionId = state.activeSession?.id || '';
+  const sessionChanged = sessionId !== lastRenderedSessionId;
+  const wasAtBottom =
+    !prevTimeline ||
+    sessionChanged ||
+    prevTimeline.scrollHeight - prevTimeline.scrollTop - prevTimeline.clientHeight < 48;
+  const prevScrollTop = prevTimeline ? prevTimeline.scrollTop : 0;
+  const prevActivityScroll = prevActivityLog ? prevActivityLog.scrollTop : 0;
+  lastRenderedSessionId = sessionId;
+
   root.innerHTML = `
     <div class="lc-shell ${state.sidebarOpen ? '' : 'sidebar-collapsed'}">
       ${renderSidebar(state)}
@@ -1040,6 +1077,10 @@ export function renderApp(root: HTMLElement, state: AppState): void {
   `;
   const timeline = document.getElementById('lc-timeline');
   if (timeline) {
-    timeline.scrollTop = timeline.scrollHeight;
+    timeline.scrollTop = wasAtBottom ? timeline.scrollHeight : prevScrollTop;
+  }
+  const nextActivityLog = root.querySelector('.lc-activity-log') as HTMLElement | null;
+  if (nextActivityLog && prevActivityScroll > 0) {
+    nextActivityLog.scrollTop = prevActivityScroll;
   }
 }

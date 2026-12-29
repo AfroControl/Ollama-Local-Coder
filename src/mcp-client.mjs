@@ -59,10 +59,54 @@ function mergeAllowedRoots(existing, extraRoots = []) {
   return Array.from(new Set(parts)).join(path.delimiter);
 }
 
+const COMPANION_ENV_KEYS = [
+  'OLLAMA_HOST',
+  'OLLAMA_DEFAULT_MODEL',
+  'OLLAMA_CODE_MODEL',
+  'OLLAMA_VERIFY_MODEL',
+  'OLLAMA_VISION_MODEL',
+  'OLLAMA_EMBED_MODEL',
+  'OLLAMA_NUM_CTX',
+  'OLLAMA_AUTO_DEEP_MIN_LINES',
+  'OLLAMA_AUTO_DEEP_MIN_FILES',
+  'OLLAMA_ENFORCE_LLM_REVIEW',
+  'OLLAMA_PIXEL_AGENTS',
+];
+
+function readCompanionPluginEnv() {
+  try {
+    const cfgPath = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ollama-local', 'mcp_config.json');
+    const raw = fsSync.readFileSync(cfgPath, 'utf8');
+    const cfg = JSON.parse(raw);
+    const servers = cfg?.mcpServers && typeof cfg.mcpServers === 'object' ? cfg.mcpServers : {};
+    const serverEntry = servers['ollama-local'] || Object.values(servers)[0];
+    const sourceEnv = serverEntry?.env && typeof serverEntry.env === 'object' ? serverEntry.env : {};
+    const picked = {};
+    for (const key of COMPANION_ENV_KEYS) {
+      const val = sourceEnv[key];
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        picked[key] = String(val);
+      }
+    }
+    return picked;
+  } catch {
+    return {};
+  }
+}
+
+function makeAbortError(message = 'Cancelled by user.') {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  err.code = 'ABORT_ERR';
+  return err;
+}
+
 export class OllamaMcpClient {
   constructor(options = {}) {
     this.serverPath = resolveMcpServerPath(options.serverPath);
     this.onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+    this.abortSignal = options.abortSignal || null;
+    this._onAbort = null;
     this.nextId = 1;
     this.progressSeq = 1;
     this.pending = new Map();
@@ -71,12 +115,20 @@ export class OllamaMcpClient {
     this.closed = false;
 
     const baseEnv = { ...process.env };
+    const companionEnv = options.inheritPluginEnv === false ? {} : readCompanionPluginEnv();
+    const inheritedEnv = {};
+    for (const [key, val] of Object.entries(companionEnv)) {
+      if (typeof baseEnv[key] !== 'string' || baseEnv[key].trim() === '') {
+        inheritedEnv[key] = val;
+      }
+    }
     const mergedRoots = mergeAllowedRoots(
       baseEnv.OLLAMA_ALLOWED_ROOTS,
       options.allowedRoots || []
     );
 
     this.env = {
+      ...inheritedEnv,
       ...baseEnv,
       OLLAMA_TOOL_GROUPS: baseEnv.OLLAMA_TOOL_GROUPS || 'core,agent,qa,fs',
       OLLAMA_ALLOW_RUN: baseEnv.OLLAMA_ALLOW_RUN || 'true',
@@ -101,16 +153,34 @@ export class OllamaMcpClient {
     });
     this.proc.on('exit', (code, signal) => {
       if (this.pending.size > 0) {
-        const err = new Error(
-          `MCP server exited unexpectedly (code=${code}, signal=${signal}). stderr=${this.stderr.trim()}`
-        );
-        for (const { reject, timer } of this.pending.values()) {
-          clearTimeout(timer);
-          reject(err);
-        }
-        this.pending.clear();
+        const err = this.closed
+          ? makeAbortError('Cancelled by user.')
+          : new Error(
+              `MCP server exited unexpectedly (code=${code}, signal=${signal}). stderr=${this.stderr.trim()}`
+            );
+        this._rejectPending(err);
       }
     });
+
+    if (this.abortSignal) {
+      if (this.abortSignal.aborted) {
+        void this.close('Cancelled by user.');
+      } else {
+        this._onAbort = () => {
+          void this.close('Cancelled by user.');
+        };
+        this.abortSignal.addEventListener('abort', this._onAbort, { once: true });
+      }
+    }
+  }
+
+  _rejectPending(err) {
+    for (const { reject, timer } of this.pending.values()) {
+      clearTimeout(timer);
+      reject(err);
+    }
+    this.pending.clear();
+    this.progressHandlers.clear();
   }
 
   _handleLine(line) {
@@ -152,8 +222,8 @@ export class OllamaMcpClient {
   }
 
   request(method, params = {}, timeoutMs = 300000, progressToken = undefined) {
-    if (this.closed) {
-      return Promise.reject(new Error('OllamaMcpClient is already closed.'));
+    if (this.closed || this.abortSignal?.aborted) {
+      return Promise.reject(makeAbortError('Cancelled by user.'));
     }
     const id = this.nextId++;
     const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params });
@@ -222,16 +292,29 @@ export class OllamaMcpClient {
     }
   }
 
-  async close() {
+  async close(reason = 'OllamaMcpClient closed.') {
     if (this.closed) return;
     this.closed = true;
+    if (this.abortSignal && this._onAbort) {
+      try {
+        this.abortSignal.removeEventListener('abort', this._onAbort);
+      } catch {
+        // Ignore
+      }
+      this._onAbort = null;
+    }
+    this._rejectPending(makeAbortError(reason));
     try {
       this.rl.close();
     } catch {
       // Ignore
     }
     if (this.proc.exitCode === null && !this.proc.killed) {
-      this.proc.kill('SIGTERM');
+      try {
+        this.proc.kill('SIGTERM');
+      } catch {
+        // Ignore
+      }
       await new Promise((resolve) => {
         const timer = setTimeout(() => {
           if (this.proc.exitCode === null) {
@@ -242,7 +325,7 @@ export class OllamaMcpClient {
             }
           }
           resolve();
-        }, 1500);
+        }, 1000);
         timer.unref?.();
         this.proc.once('exit', () => {
           clearTimeout(timer);

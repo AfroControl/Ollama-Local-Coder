@@ -74,11 +74,12 @@ export async function startUiServer({
   const sessionStore = customStore || new SessionStore(dataDir);
   const mcpClientFactory =
     customFactory ||
-    (async ({ allowedRoots = [], onProgress = null } = {}) => {
+    (async ({ allowedRoots = [], onProgress = null, abortSignal = null } = {}) => {
       const client = new OllamaMcpClient({
         serverPath: mcpServerPath,
         allowedRoots,
         onProgress,
+        abortSignal,
       });
       await client.initialize();
       return client;

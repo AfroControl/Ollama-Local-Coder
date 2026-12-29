@@ -107,12 +107,105 @@ export function buildCompactDiff(relPath, beforeText, afterText, maxLines = 40) 
   };
 }
 
+function lineNumberAtIndex(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) {
+    if (text.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
 function findUniqueOccurrence(haystack, needle) {
-  const first = haystack.indexOf(needle);
-  if (first === -1) return { count: 0, index: -1 };
-  const second = haystack.indexOf(needle, first + Math.max(1, needle.length));
-  if (second !== -1) return { count: 2, index: first };
-  return { count: 1, index: first };
+  const step = Math.max(1, needle.length);
+  const lineNumbers = [];
+  let first = -1;
+  let count = 0;
+  let pos = 0;
+
+  while (pos <= haystack.length) {
+    const idx = haystack.indexOf(needle, pos);
+    if (idx === -1) break;
+    if (first === -1) first = idx;
+    count += 1;
+    if (lineNumbers.length < 5) {
+      lineNumbers.push(lineNumberAtIndex(haystack, idx));
+    }
+    if (count >= 5) break;
+    pos = idx + step;
+  }
+
+  return { count, index: first, lineNumbers };
+}
+
+function leadingWhitespace(line) {
+  const match = String(line || '').match(/^[ \t]*/);
+  return match ? match[0] : '';
+}
+
+function findUniqueTrimmedLineMatch(haystack, needle, replace) {
+  const useCrlf = haystack.includes('\r\n');
+  const haystackLines = haystack.replace(/\r\n/g, '\n').split('\n');
+  const needleLines = needle.replace(/\r\n/g, '\n').split('\n');
+
+  const isMultiLine = needleLines.length >= 2;
+  const isLongSingleLine = needleLines.length === 1 && needleLines[0].trim().length >= 12;
+  if (!isMultiLine && !isLongSingleLine) {
+    return { count: 0 };
+  }
+  if (!needleLines.some((l) => l.trim().length > 0)) {
+    return { count: 0 };
+  }
+  if (needleLines.length > haystackLines.length) {
+    return { count: 0 };
+  }
+
+  const trimmedNeedle = needleLines.map((l) => l.trim());
+  const matches = [];
+  for (let i = 0; i <= haystackLines.length - needleLines.length; i += 1) {
+    let ok = true;
+    for (let j = 0; j < needleLines.length; j += 1) {
+      if (haystackLines[i + j].trim() !== trimmedNeedle[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      matches.push(i);
+      if (matches.length >= 5) break;
+    }
+  }
+
+  if (matches.length === 0) return { count: 0, lineNumbers: [] };
+  if (matches.length > 1) {
+    return { count: matches.length, lineNumbers: matches.map((m) => m + 1) };
+  }
+
+  const startLine = matches[0];
+  const firstNonEmptyIdx = needleLines.findIndex((l) => l.trim().length > 0);
+  const needleIndent = firstNonEmptyIdx >= 0 ? leadingWhitespace(needleLines[firstNonEmptyIdx]) : '';
+  const fileIndent =
+    firstNonEmptyIdx >= 0 ? leadingWhitespace(haystackLines[startLine + firstNonEmptyIdx]) : '';
+
+  const replaceLines = replace.replace(/\r\n/g, '\n').split('\n');
+  const adjustedReplaceLines =
+    needleIndent === fileIndent
+      ? replaceLines
+      : replaceLines.map((line) => {
+          if (!line.trim()) return line;
+          if (needleIndent === '') return `${fileIndent}${line}`;
+          if (line.startsWith(needleIndent)) return `${fileIndent}${line.slice(needleIndent.length)}`;
+          return line;
+        });
+
+  const nextLines = [
+    ...haystackLines.slice(0, startLine),
+    ...adjustedReplaceLines,
+    ...haystackLines.slice(startLine + needleLines.length),
+  ];
+  return {
+    count: 1,
+    nextText: nextLines.join(useCrlf ? '\r\n' : '\n'),
+  };
 }
 
 /**
@@ -182,7 +275,7 @@ export async function applyPatchBatch({ repoDir, operations, dryRun = false }) {
           ok: false,
           code: 'EMPTY_SEARCH',
           failedPath: relPath,
-          error: `Edit operation for "${relPath}" requires a non-empty "search" block.`,
+          error: `Edit operation for "${relPath}" requires a non-empty "search" block. To append or insert lines, include 2-3 existing anchor lines from the file in "search" and repeat them plus your new lines in "replace".`,
         };
       }
       if (typeof op.replace !== 'string') {
@@ -233,6 +326,18 @@ export async function applyPatchBatch({ repoDir, operations, dryRun = false }) {
         }
       }
 
+      let fuzzyNextText = null;
+      if (match.count === 0) {
+        // 3rd fallback: unique line-trimmed match with safe indentation preservation
+        const trimmedMatch = findUniqueTrimmedLineMatch(currentText, op.search, op.replace);
+        if (trimmedMatch.count === 1) {
+          match = { count: 1, index: 0, lineNumbers: [] };
+          fuzzyNextText = trimmedMatch.nextText;
+        } else if (trimmedMatch.count > 1) {
+          match = { count: trimmedMatch.count, index: -1, lineNumbers: trimmedMatch.lineNumbers || [] };
+        }
+      }
+
       if (match.count === 0) {
         return {
           ok: false,
@@ -242,18 +347,24 @@ export async function applyPatchBatch({ repoDir, operations, dryRun = false }) {
         };
       }
       if (match.count > 1) {
+        const locSuffix =
+          Array.isArray(match.lineNumbers) && match.lineNumbers.length > 0
+            ? ` (lines ${match.lineNumbers.join(', ')})`
+            : '';
         return {
           ok: false,
           code: 'SEARCH_AMBIGUOUS',
           failedPath: relPath,
-          error: `SEARCH block matched multiple locations in "${relPath}". Include more surrounding lines so the match is unique.`,
+          error: `SEARCH block matched multiple locations in "${relPath}"${locSuffix}. Include the enclosing function/method signature or more surrounding lines so the match is unique.`,
         };
       }
 
       const nextText =
-        effectiveHaystack.slice(0, match.index) +
-        effectiveReplace +
-        effectiveHaystack.slice(match.index + effectiveSearch.length);
+        fuzzyNextText !== null
+          ? fuzzyNextText
+          : effectiveHaystack.slice(0, match.index) +
+            effectiveReplace +
+            effectiveHaystack.slice(match.index + effectiveSearch.length);
       stagedContents.set(absPath, nextText);
       touchedSet.add(relPath);
     }

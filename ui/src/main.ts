@@ -11,9 +11,41 @@ let pollTimer: number | null = null;
 let liveClockTimer: number | null = null;
 let toastTimer: number | null = null;
 
+const SCROLL_SELECTORS = [
+  '.lc-plan-picker',
+  '.lc-timeline',
+  '.lc-session-list',
+  '.lc-modal-body',
+  '.lc-folder-list',
+  '.lc-live-activity',
+  '.lc-composer',
+  '.lc-main',
+];
+
 function paint() {
+  const savedScroll: Array<{ sel: string; top: number; left: number }> = [];
+  for (const sel of SCROLL_SELECTORS) {
+    const el = root.querySelector(sel) as HTMLElement | null;
+    if (el) {
+      savedScroll.push({ sel, top: el.scrollTop, left: el.scrollLeft });
+    }
+  }
+  const winX = window.scrollX;
+  const winY = window.scrollY;
+
   renderApp(root, state);
   bindInputs();
+
+  for (const item of savedScroll) {
+    const el = root.querySelector(item.sel) as HTMLElement | null;
+    if (el) {
+      el.scrollTop = item.top;
+      el.scrollLeft = item.left;
+    }
+  }
+  if (winY > 0 || winX > 0) {
+    window.scrollTo(winX, winY);
+  }
 }
 
 function showToast(text: string, isError = false) {
@@ -270,21 +302,29 @@ async function pollActiveJob() {
       cursor: state.activeJobCursor,
     });
     const prevStatus = state.activeJobStatus;
+    const prevStage = state.activeProgress?.currentStage || '';
+    const prevTotal = state.activeProgress?.totalEvents || 0;
+    const prevPending = Boolean(state.pendingPlan);
+    const hadProgress = Boolean(state.activeProgress);
+    const hasNewEvents = Array.isArray(res.events) && res.events.length > 0;
+
     state.activeJobStatus = res.status;
     state.activeJobCursor = res.cursor || state.activeJobCursor;
     state.pendingPlan = res.pendingPlan || null;
     if (res.progress) state.activeProgress = res.progress;
     if (res.startedAt) state.activeStartedAt = res.startedAt;
-    if (Array.isArray(res.events) && res.events.length > 0) {
+    if (hasNewEvents) {
       state.liveEvents = [...state.liveEvents, ...res.events].slice(-50);
     }
 
     const done = ['completed', 'partial', 'failed', 'cancelled', 'dry_run'].includes(res.status);
+    let sessionRefreshed = false;
     if (res.status !== prevStatus || res.events?.some((e: any) => ['awaiting_approval', 'step_committed', 'phase_done', 'job_finished'].includes(e.stage))) {
       if (state.activeSession) {
         const refreshed = await transport.callTool('app_get_session', { session_id: state.activeSession.id });
         state.activeSession = refreshed.session;
         state.repoState = refreshed.repoState || state.repoState;
+        sessionRefreshed = true;
       }
       await refreshSessions();
     }
@@ -300,7 +340,22 @@ async function pollActiveJob() {
       paint();
       return;
     }
-    paint();
+
+    const nextStage = res.progress?.currentStage || prevStage;
+    const nextTotal = res.progress?.totalEvents || prevTotal;
+    const nextPending = Boolean(res.pendingPlan);
+    const shouldPaint =
+      sessionRefreshed ||
+      res.status !== prevStatus ||
+      hasNewEvents ||
+      nextStage !== prevStage ||
+      nextTotal !== prevTotal ||
+      nextPending !== prevPending ||
+      (!hadProgress && Boolean(res.progress));
+
+    if (shouldPaint) {
+      paint();
+    }
     pollTimer = window.setTimeout(pollActiveJob, 1000);
   } catch {
     stopPolling();
@@ -598,9 +653,15 @@ root.addEventListener('click', async (ev) => {
       showToast('Cancellation requested.');
     } else if (action === 'approve-plan') {
       await transport.callTool('app_approve_plan', { job_id: el.dataset.job!, approved: true });
+      state.activeJobStatus = 'running';
+      state.pendingPlan = null;
+      paint();
       void pollActiveJob();
     } else if (action === 'reject-plan') {
       await transport.callTool('app_approve_plan', { job_id: el.dataset.job!, approved: false });
+      state.activeJobStatus = 'cancelling';
+      state.pendingPlan = null;
+      paint();
       void pollActiveJob();
     } else if (action === 'rescan-plans') {
       await refreshPlans();
@@ -668,10 +729,12 @@ root.addEventListener('click', async (ev) => {
       const codeSel = document.getElementById('lc-model-code') as HTMLSelectElement | null;
       const verifySel = document.getElementById('lc-model-verify') as HTMLSelectElement | null;
       const ctxSel = document.getElementById('lc-model-ctx') as HTMLSelectElement | null;
+      const planMinSel = document.getElementById('lc-model-plan-minutes') as HTMLSelectElement | null;
       await updateActiveSettings({
         codeModel: codeSel?.value || '',
         verifyModel: verifySel?.value || '',
         numCtx: Number.parseInt(ctxSel?.value || '8192', 10) || 8192,
+        planMaxMinutes: Number.parseInt(planMinSel?.value || '0', 10) || 0,
       });
       state.modelsModalOpen = false;
       showToast('Models saved for this sheet.');
@@ -722,8 +785,24 @@ root.addEventListener('click', async (ev) => {
       if (!ok) showToast(`File: ${full}`);
     } else if (action === 'attach-context' || action === 'send-to-host') {
       if (!state.activeSession) return;
-      const lastMsg = [...state.activeSession.messages].reverse().find((m) => m.kind === 'report' || m.kind === 'error');
-      const summary = `Local Coder sheet "${state.activeSession.title}" (branch: ${state.activeSession.activeBranch || 'n/a'}): ${JSON.stringify(lastMsg?.payload || lastMsg?.text || 'no report yet').slice(0, 1500)}`;
+      const isLiveJob =
+        Boolean(state.activeJobId) &&
+        (state.activeJobStatus === 'running' || state.activeJobStatus === 'awaiting_approval');
+      let payloadData: any;
+      if (isLiveJob) {
+        payloadData = {
+          jobId: state.activeJobId,
+          status: state.activeJobStatus,
+          progress: state.activeProgress,
+          recentEvents: state.liveEvents.slice(-8),
+        };
+      } else {
+        const lastMsg = [...state.activeSession.messages]
+          .reverse()
+          .find((m) => m.kind === 'report' || m.kind === 'error');
+        payloadData = lastMsg?.payload || lastMsg?.text || 'no report yet';
+      }
+      const summary = `Local Coder sheet "${state.activeSession.title}" (branch: ${state.activeSession.activeBranch || 'n/a'}): ${JSON.stringify(payloadData).slice(0, 1500)}`;
       const ok =
         action === 'attach-context'
           ? await transport.updateHostContext(`Local Coder: ${state.activeSession.title}`, summary)

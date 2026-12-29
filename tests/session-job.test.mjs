@@ -9,6 +9,7 @@ import { JobManager } from '../src/job-manager.mjs';
 import { classifyModelTag, recommendModelsFromInstalled } from '../src/model-catalog.mjs';
 import { applyProgressEvent, createInitialProgress } from '../src/progress-tracker.mjs';
 import { SessionStore } from '../src/session-store.mjs';
+import { runPlanDirectoryWorkflow } from '../src/workflows.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -246,4 +247,157 @@ test('progress-tracker tracks plan-dir phases, steps, retries, review, and ignor
   assert.equal(prog.phases[1].error, 'Boom');
   assert.equal(prog.review.risk, 'low');
   assert.equal(prog.finishedAt, '2026-12-28T10:00:17.000Z');
+});
+
+test('session defaultSettings includes planMaxMinutes: 0 and runPlanDirectoryWorkflow forwards models and auto-scales budget', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-plan-budget-'));
+  try {
+    const store = new SessionStore(path.join(tmpDir, 'sessions'));
+    const session = await store.createSession({ title: 'Budget Check' });
+    assert.equal(session.settings.planMaxMinutes, 0);
+
+    const repoDir = await initTempGitRepo(tmpDir, 'plan-repo', {
+      'src/item.mjs': 'export const item = 1;\n',
+    });
+    const planDir = path.join(tmpDir, 'local-plans', 'Sample Plan');
+    await fs.mkdir(planDir, { recursive: true });
+    await fs.writeFile(
+      path.join(planDir, '01-update-item.md'),
+      [
+        '# Phase 1: Update item',
+        'task: Change item to 2 in src/item.mjs',
+        'files:',
+        '  - src/item.mjs',
+        '',
+        'Set `item` to `2`.',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const seenModels = [];
+    const seenEvents = [];
+    const mockMcp = {
+      async callToolJson(tool, args) {
+        if (tool === 'ollama_status') {
+          return {
+            defaultModel: 'gemma4:e4b',
+            installedModels: ['gemma4:e4b', 'qwen2.5-coder:7b', 'qwen2.5-coder:14b'],
+            roleModels: { code: 'gemma4:e4b', verify: 'gemma4:e4b' },
+          };
+        }
+        if (tool === 'ollama_repo_map') return { map: 'src/item.mjs (1L): export const item' };
+        if (tool === 'ollama_extract') return { found: true, answer: 'item = 1', excerpts: [] };
+        if (tool === 'ollama_generate') {
+          seenModels.push({ model: args.model, isPlan: Boolean(args.format?.properties?.steps), maxTokens: args.max_tokens });
+          if (args.format?.properties?.steps) {
+            return {
+              parsed: {
+                summary: 'Update item',
+                verify_command: '',
+                steps: [{ id: 1, description: 'Change item to 2', files: ['src/item.mjs'], action: 'edit' }],
+              },
+            };
+          }
+          return {
+            parsed: {
+              operations: [{ type: 'edit', path: 'src/item.mjs', search: 'export const item = 1;', replace: 'export const item = 2;' }],
+              notes: 'ok',
+            },
+          };
+        }
+        throw new Error(`Unexpected mock tool: ${tool}`);
+      },
+    };
+
+    const result = await runPlanDirectoryWorkflow({
+      mcpClient: mockMcp,
+      repoDir,
+      planDir,
+      dryRun: true,
+      yes: true,
+      onEvent: (ev) => seenEvents.push(ev),
+    });
+
+    const loadedEv = seenEvents.find((e) => e.stage === 'plan_dir_loaded');
+    assert.ok(loadedEv, 'Expected plan_dir_loaded event');
+    assert.ok(loadedEv.maxMinutes >= 45, `Expected auto-scaled maxMinutes >= 45, got ${loadedEv.maxMinutes}`);
+    assert.equal(result.results[0].models.code, 'qwen2.5-coder:7b');
+    assert.equal(result.results[0].models.verify, 'qwen2.5-coder:14b');
+    const planCall = seenModels.find((m) => m.isPlan);
+    const patchCall = seenModels.find((m) => !m.isPlan);
+    assert.equal(planCall.model, 'qwen2.5-coder:14b');
+    assert.equal(planCall.maxTokens, 2048);
+    assert.equal(patchCall.model, 'qwen2.5-coder:7b');
+    assert.ok(patchCall.maxTokens >= 3072);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('JobManager cancels in-flight MCP call immediately (< 1s)', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-instant-cancel-'));
+  try {
+    const store = new SessionStore(path.join(tmpDir, 'sessions'));
+    const repoDir = await initTempGitRepo(tmpDir, 'cancel-inflight-repo', {
+      'src/a.mjs': 'export const a = 1;\n',
+    });
+
+    let closeCalled = false;
+    let rejectInFlight = null;
+    let inFlightStarted = false;
+
+    const mockFactory = async () => ({
+      async callToolJson(tool) {
+        if (tool === 'ollama_status') {
+          return { roleModels: { code: 'qwen2.5-coder:7b', verify: 'qwen2.5-coder:14b' } };
+        }
+        if (tool === 'ollama_repo_map') return { map: 'src/a.mjs (1L)' };
+        if (tool === 'ollama_extract') {
+          inFlightStarted = true;
+          return new Promise((_, reject) => {
+            rejectInFlight = reject;
+            const t = setTimeout(() => reject(new Error('Should have been aborted immediately')), 30000);
+            t.unref?.();
+          });
+        }
+        throw new Error(`Unexpected tool: ${tool}`);
+      },
+      async close() {
+        closeCalled = true;
+        if (rejectInFlight) {
+          const err = new Error('Cancelled by user.');
+          err.name = 'AbortError';
+          const fn = rejectInFlight;
+          rejectInFlight = null;
+          fn(err);
+        }
+      },
+    });
+
+    const manager = new JobManager({ sessionStore: store, mcpClientFactory: mockFactory });
+    const session = await store.createSession({ title: 'Instant cancel', repoDir });
+    const job = await manager.startJob({
+      sessionId: session.id,
+      mode: 'run',
+      params: { task: 'Edit a', repoDir, explicitFiles: ['src/a.mjs'], autoApprove: true },
+    });
+
+    const deadline = Date.now() + 2000;
+    while (!inFlightStarted && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(inFlightStarted, 'Expected ollama_extract to be in-flight');
+
+    const cancelStart = Date.now();
+    manager.cancelJob(job.jobId);
+    const done = await waitForStatus(manager, job.jobId, ['cancelled'], 2000);
+    const elapsed = Date.now() - cancelStart;
+
+    assert.equal(done.status, 'cancelled');
+    assert.equal(closeCalled, true);
+    assert.ok(elapsed < 1000, `Expected immediate cancellation (<1000ms), got ${elapsed}ms`);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

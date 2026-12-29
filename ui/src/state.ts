@@ -38,6 +38,7 @@ export interface SessionDoc {
     numCtx: number;
     maxSteps: number;
     maxMinutes: number;
+    planMaxMinutes?: number;
     codeModel?: string;
     verifyModel?: string;
   };

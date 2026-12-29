@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { checkpoint, getDiffStat, prepareWorkBranch } from './git-guard.mjs';
-import { parseCommandString, runOrchestratedTask } from './orchestrator.mjs';
+import { parseCommandString, resolveVerifyCwd, runOrchestratedTask } from './orchestrator.mjs';
 import { parseRepoMapPaths, resolveCandidatePath } from './path-resolver.mjs';
 import { loadPlanDirectory } from './plan-loader.mjs';
 
@@ -118,6 +118,7 @@ export async function runTestWorkflow(options) {
   const absSource = path.resolve(repoDir, relSource);
   const absOutput = path.resolve(repoDir, relOutput);
   const parsedVerify = parseCommandString(verifyCmd);
+  const verifyCwd = parsedVerify ? await resolveVerifyCwd(repoDir, parsedVerify) : repoDir;
 
   const branchInfo = await prepareWorkBranch({
     repoDir,
@@ -136,7 +137,7 @@ export async function runTestWorkflow(options) {
       dry_run: dryRun,
       overwrite,
       run_after: Boolean(!dryRun && parsedVerify),
-      cwd: repoDir,
+      cwd: verifyCwd,
       ...(parsedVerify ? { test_command: parsedVerify.command, test_args: parsedVerify.args } : {}),
       max_fix_attempts: 2,
       deep: true,
@@ -283,8 +284,10 @@ export async function runPlanDirectoryWorkflow(options) {
     yes = false,
     continueOnError = false,
     maxSteps = 5,
-    maxMinutes = 30,
+    maxMinutes = null,
     numCtx = 8192,
+    codeModel = undefined,
+    verifyModel = undefined,
     web = false,
     webProvider = '',
     fetchImpl = undefined,
@@ -298,18 +301,23 @@ export async function runPlanDirectoryWorkflow(options) {
 
   const startedAt = Date.now();
   const repoDir = path.resolve(rawRepoDir);
-  const deadlineMs = startedAt + Math.max(1, maxMinutes) * 60_000;
   const loaded = await loadPlanDirectory(planDir);
   const phasesToRun = filterPhasesForExecution(loaded.phases, startFromPhase, selectedPhases);
   if (phasesToRun.length === 0) {
     throw new Error('No phases matched the selected filter (startFromPhase / selectedPhases).');
   }
+  const effectiveMaxMinutes =
+    Number.isInteger(maxMinutes) && maxMinutes > 0
+      ? maxMinutes
+      : Math.min(240, Math.max(45, phasesToRun.length * 10));
+  const deadlineMs = startedAt + Math.max(1, effectiveMaxMinutes) * 60_000;
   const emit = (stage, detail = {}) =>
     onEvent({ stage, planName: loaded.planName, elapsedMs: Date.now() - startedAt, ...detail });
 
   emit('plan_dir_loaded', {
     totalPhases: loaded.phases.length,
     selectedCount: phasesToRun.length,
+    maxMinutes: effectiveMaxMinutes,
     planDir: loaded.planDir,
     phases: phasesToRun.map((p, idx) => ({
       id: p.id,
@@ -395,7 +403,7 @@ export async function runPlanDirectoryWorkflow(options) {
         fileName: phase.fileName,
         mode: 'run',
         status: 'skipped',
-        blockedReason: `Plan time budget exceeded (${maxMinutes} min).`,
+        blockedReason: `Plan time budget exceeded (${effectiveMaxMinutes} min).`,
         durationMs: 0,
       });
       continue;
@@ -424,6 +432,8 @@ export async function runPlanDirectoryWorkflow(options) {
         maxSteps: phase.maxSteps || maxSteps,
         maxMinutes: remainingMin,
         numCtx,
+        codeModel,
+        verifyModel,
         web: Boolean(web || phase.web),
         webQuery: phase.webQuery || '',
         webProvider,
@@ -532,6 +542,8 @@ export async function runQueueWorkflow(options) {
     dryRun = false,
     allowDirty = false,
     numCtx = 8192,
+    codeModel = undefined,
+    verifyModel = undefined,
     web = false,
     webProvider = '',
     onEvent = () => {},
@@ -590,6 +602,8 @@ export async function runQueueWorkflow(options) {
           maxSteps: entry.max_steps || 5,
           maxMinutes: Math.min(remainingMin, entry.max_minutes || remainingMin),
           numCtx: entry.num_ctx || numCtx,
+          codeModel: entry.code_model || codeModel,
+          verifyModel: entry.verify_model || verifyModel,
           web: Boolean(web || entry.web),
           webProvider: entry.web_provider || webProvider,
           onEvent: (ev) => onEvent({ ...ev, taskId }),
@@ -607,6 +621,8 @@ export async function runQueueWorkflow(options) {
           maxSteps: entry.max_steps || 5,
           maxMinutes: Math.min(remainingMin, entry.max_minutes || remainingMin),
           numCtx: entry.num_ctx || numCtx,
+          codeModel: entry.code_model || codeModel,
+          verifyModel: entry.verify_model || verifyModel,
           web: Boolean(web || entry.web),
           webQuery: entry.web_query || '',
           webProvider: entry.web_provider || webProvider,
@@ -626,6 +642,8 @@ export async function runQueueWorkflow(options) {
           maxSteps: entry.max_steps || 5,
           maxMinutes: Math.min(remainingMin, entry.max_minutes || remainingMin),
           numCtx: entry.num_ctx || numCtx,
+          codeModel: entry.code_model || codeModel,
+          verifyModel: entry.verify_model || verifyModel,
           web: Boolean(web || entry.web),
           webQuery: entry.web_query || '',
           webProvider: entry.web_provider || webProvider,

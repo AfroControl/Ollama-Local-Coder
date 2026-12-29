@@ -92,6 +92,7 @@ export class JobManager {
       startedAt: new Date().toISOString(),
       finishedAt: null,
       controller,
+      mcpClient: null,
       events: [],
       baseCursor: 0,
       pendingPlan: null,
@@ -159,7 +160,8 @@ export class JobManager {
     const webProvider = params.webProvider || settings.webProvider || '';
     const numCtx = Number.isInteger(params.numCtx) ? params.numCtx : settings.numCtx || 8192;
     const maxSteps = Number.isInteger(params.maxSteps) ? params.maxSteps : settings.maxSteps || 5;
-    const maxMinutes = Number.isInteger(params.maxMinutes) ? params.maxMinutes : settings.maxMinutes || 15;
+    const hasExplicitMaxMinutes = Number.isInteger(params.maxMinutes) && params.maxMinutes > 0;
+    const maxMinutes = hasExplicitMaxMinutes ? params.maxMinutes : settings.maxMinutes || 15;
 
     const allowedRoots = [repoDir];
     if (params.logFile) allowedRoots.push(path.dirname(path.resolve(params.logFile)));
@@ -170,8 +172,18 @@ export class JobManager {
     try {
       mcpClient = await this.mcpClientFactory({
         allowedRoots,
+        abortSignal: job.controller.signal,
         onProgress: (p) => this._pushEvent(job, { stage: 'progress', ...p }),
       });
+      job.mcpClient = mcpClient;
+      if (job.controller.signal.aborted) {
+        if (typeof mcpClient?.close === 'function') {
+          await mcpClient.close('Cancelled by user.');
+        }
+        const abortErr = new Error('Cancelled by user.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
 
       const confirmPlan = async (plan) => {
         if (autoApprove || dryRun) return true;
@@ -265,8 +277,14 @@ export class JobManager {
       };
 
       if (job.mode === 'plan-dir') {
+        const planMaxMinutes = hasExplicitMaxMinutes
+          ? params.maxMinutes
+          : Number.isInteger(settings.planMaxMinutes) && settings.planMaxMinutes > 0
+            ? settings.planMaxMinutes
+            : null;
         result = await runPlanDirectoryWorkflow({
           ...common,
+          maxMinutes: planMaxMinutes,
           planDir: params.planDir || session.planDir,
           continueOnError: Boolean(params.continueOnError ?? settings.continueOnError ?? false),
           startFromPhase: params.startFromPhase ?? null,
@@ -341,28 +359,57 @@ export class JobManager {
       });
       this._pushEvent(job, { stage: 'job_finished', status: job.status });
     } catch (err) {
-      job.error = err?.message || String(err);
-      job.status = job.controller.signal.aborted ? 'cancelled' : 'failed';
-      job.finishedAt = new Date().toISOString();
-      const finishedProgress = structuredClone(job.progress);
-      applyProgressEvent(finishedProgress, { stage: 'job_finished', status: job.status, error: job.error, ts: job.finishedAt });
-      await this.sessionStore.appendMessage(job.sessionId, {
-        role: 'assistant',
-        kind: 'error',
-        text: job.error,
-        payload: { jobId: job.jobId, status: job.status, progress: finishedProgress },
-      });
-      await this.sessionStore.updateSession(job.sessionId, {
-        activeJob: null,
-        lastStatus: job.status,
-      });
-      this._pushEvent(job, { stage: 'job_finished', status: job.status, error: job.error });
+      if (job.controller.signal.aborted) {
+        job.status = 'cancelled';
+        job.error = 'Cancelled by user.';
+        job.finishedAt = new Date().toISOString();
+        const finishedProgress = structuredClone(job.progress);
+        applyProgressEvent(finishedProgress, {
+          stage: 'job_finished',
+          status: 'cancelled',
+          ts: job.finishedAt,
+        });
+        await this.sessionStore.appendMessage(job.sessionId, {
+          role: 'assistant',
+          kind: 'report',
+          payload: {
+            jobId: job.jobId,
+            mode: job.mode,
+            status: 'cancelled',
+            blockedReason: 'Cancelled by user.',
+            progress: finishedProgress,
+          },
+        });
+        await this.sessionStore.updateSession(job.sessionId, {
+          activeJob: null,
+          lastStatus: 'cancelled',
+        });
+        this._pushEvent(job, { stage: 'job_finished', status: 'cancelled' });
+      } else {
+        job.error = err?.message || String(err);
+        job.status = 'failed';
+        job.finishedAt = new Date().toISOString();
+        const finishedProgress = structuredClone(job.progress);
+        applyProgressEvent(finishedProgress, { stage: 'job_finished', status: job.status, error: job.error, ts: job.finishedAt });
+        await this.sessionStore.appendMessage(job.sessionId, {
+          role: 'assistant',
+          kind: 'error',
+          text: job.error,
+          payload: { jobId: job.jobId, status: job.status, progress: finishedProgress },
+        });
+        await this.sessionStore.updateSession(job.sessionId, {
+          activeJob: null,
+          lastStatus: job.status,
+        });
+        this._pushEvent(job, { stage: 'job_finished', status: job.status, error: job.error });
+      }
     } finally {
       job.approvalResolver = null;
       job.pendingPlan = null;
+      job.mcpClient = null;
       if (mcpClient && typeof mcpClient.close === 'function') {
         try {
-          await mcpClient.close();
+          await mcpClient.close('Job finished.');
         } catch {
           // Ignore close errors
         }
@@ -413,6 +460,9 @@ export class JobManager {
       return { jobId, cancelled: false, status: job.status };
     }
     job.controller.abort();
+    if (job.mcpClient && typeof job.mcpClient.close === 'function') {
+      void job.mcpClient.close('Cancelled by user.');
+    }
     if (job.approvalResolver) {
       const resolve = job.approvalResolver;
       job.approvalResolver = null;

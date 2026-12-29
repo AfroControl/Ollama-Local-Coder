@@ -12,7 +12,12 @@ import {
   rollbackStep,
 } from '../src/git-guard.mjs';
 import { OllamaMcpClient } from '../src/mcp-client.mjs';
-import { runOrchestratedTask } from '../src/orchestrator.mjs';
+import {
+  formatNumberedFileSnippet,
+  parseCommandString,
+  resolveVerifyCwd,
+  runOrchestratedTask,
+} from '../src/orchestrator.mjs';
 import { applyPatchBatch, parseSearchReplaceBlocks } from '../src/patch-engine.mjs';
 import {
   extractPathHints,
@@ -722,4 +727,268 @@ test('ollama-local-coder suite', { timeout: 360000 }, async (t) => {
     });
     assert.equal(fetchCalled, false);
   });
+});
+
+test('8. formatNumberedFileSnippet targets middle-of-file keyword matches', () => {
+  const lines = [];
+  for (let i = 1; i <= 300; i += 1) {
+    if (i === 150) {
+      lines.push('export function registerTelemetryRoutes(app) {');
+    } else if (i === 151) {
+      lines.push('  return app.get("/health", () => "ok");');
+    } else if (i === 152) {
+      lines.push('}');
+    } else {
+      lines.push(`const fillerLine_${i} = "padding-value-${i}-abcdefghijklmnopqrstuvwxyz";`);
+    }
+  }
+  const content = lines.join('\n');
+  const snippet = formatNumberedFileSnippet(
+    'src/server.mjs',
+    content,
+    2500,
+    'Update registerTelemetryRoutes to expose metrics endpoint'
+  );
+  assert.match(snippet, /excerpted/);
+  assert.match(snippet, /150: export function registerTelemetryRoutes\(app\) \{/);
+  assert.match(snippet, /151:   return app\.get\("\/health"/);
+  assert.match(snippet, /1: const fillerLine_1 =/);
+});
+
+test('9. applyPatchBatch whitespace fallback handles unique indent shift and blocks ambiguity/short lines', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-patch-fallback-'));
+  try {
+    const filePath = path.join(dir, 'src/app.mjs');
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const original = [
+      'export function configure(app) {',
+      '    if (app.enabled) {',
+      '        app.route("/alpha", handlerAlpha);',
+      '        app.route("/beta", handlerBeta);',
+      '    }',
+      '    return app;',
+      '}',
+      '',
+    ].join('\n');
+    await fs.writeFile(filePath, original, 'utf8');
+
+    // (a) Unique match with 2-space instead of 4-space indentation succeeds & preserves file indent
+    const okRes = await applyPatchBatch({
+      repoDir: dir,
+      dryRun: false,
+      operations: [
+        {
+          type: 'edit',
+          path: 'src/app.mjs',
+          search: [
+            '  if (app.enabled) {',
+            '      app.route("/alpha", handlerAlpha);',
+            '      app.route("/beta", handlerBeta);',
+            '  }',
+          ].join('\n'),
+          replace: [
+            '  if (app.enabled) {',
+            '      app.route("/alpha", handlerAlpha);',
+            '      app.route("/beta", handlerBeta);',
+            '      app.route("/gamma", handlerGamma);',
+            '  }',
+          ].join('\n'),
+        },
+      ],
+    });
+    assert.equal(okRes.ok, true);
+    const updated = await fs.readFile(filePath, 'utf8');
+    assert.match(updated, /^    if \(app\.enabled\) \{$/m);
+    assert.match(updated, /^        app\.route\("\/gamma", handlerGamma\);$/m);
+
+    // (b) Duplicate trimmed match returns SEARCH_AMBIGUOUS
+    const dupFile = path.join(dir, 'src/dup.mjs');
+    await fs.writeFile(
+      dupFile,
+      [
+        'function a() {',
+        '  const value = 1;',
+        '  return value;',
+        '}',
+        'function b() {',
+        '    const value = 1;',
+        '    return value;',
+        '}',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    const ambRes = await applyPatchBatch({
+      repoDir: dir,
+      dryRun: true,
+      operations: [
+        {
+          type: 'edit',
+          path: 'src/dup.mjs',
+          search: 'const value = 1;\nreturn value;',
+          replace: 'return 2;',
+        },
+      ],
+    });
+    assert.equal(ambRes.ok, false);
+    assert.equal(ambRes.code, 'SEARCH_AMBIGUOUS');
+    assert.match(ambRes.error, /\(lines 2, 6\)/);
+
+    // (b2) Empty search returns actionable append guidance
+    const emptyRes = await applyPatchBatch({
+      repoDir: dir,
+      dryRun: true,
+      operations: [
+        {
+          type: 'edit',
+          path: 'src/dup.mjs',
+          search: '',
+          replace: 'export const extra = 1;',
+        },
+      ],
+    });
+    assert.equal(emptyRes.ok, false);
+    assert.equal(emptyRes.code, 'EMPTY_SEARCH');
+    assert.match(emptyRes.error, /anchor lines/i);
+
+    // (c) Single-line short token must NOT fuzzy-match
+    const shortFile = path.join(dir, 'src/short.mjs');
+    await fs.writeFile(shortFile, 'function x() {\n  return 1;\n}\n', 'utf8');
+    const shortRes = await applyPatchBatch({
+      repoDir: dir,
+      dryRun: true,
+      operations: [
+        {
+          type: 'edit',
+          path: 'src/short.mjs',
+          search: '  }',
+          replace: '  return 2;\n  }',
+        },
+      ],
+    });
+    assert.equal(shortRes.ok, false);
+    assert.equal(shortRes.code, 'SEARCH_NOT_FOUND');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('10. parseCommandString and resolveVerifyCwd support monorepo cd <subdir> && <cmd> safely', async () => {
+  assert.deepEqual(
+    parseCommandString('cd backend && ./gradlew :core:test --tests "com.example.FooTest"'),
+    {
+      command: './gradlew',
+      args: [':core:test', '--tests', 'com.example.FooTest'],
+      cwdSubdir: 'backend',
+    }
+  );
+  assert.deepEqual(parseCommandString('./gradlew test'), {
+    command: './gradlew',
+    args: ['test'],
+  });
+  assert.deepEqual(parseCommandString('cd submod; ./gradlew check'), {
+    command: './gradlew',
+    args: ['check'],
+    cwdSubdir: 'submod',
+  });
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-verify-cwd-'));
+  try {
+    const subDir = path.join(dir, 'backend');
+    await fs.mkdir(subDir, { recursive: true });
+    const resolved = await resolveVerifyCwd(dir, {
+      command: './gradlew',
+      args: [],
+      cwdSubdir: 'backend',
+    });
+    assert.equal(resolved, subDir);
+    await assert.rejects(
+      () => resolveVerifyCwd(dir, { command: './gradlew', args: [], cwdSubdir: '../outside' }),
+      /escapes repository|path/i
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('11. orchestrator filters no-op plan steps and blocks out-of-scope patch operations', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-scope-noop-'));
+  try {
+    const repoDir = path.join(dir, 'repo');
+    await fs.mkdir(path.join(repoDir, 'src'), { recursive: true });
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    await fs.writeFile(path.join(repoDir, 'src/a.mjs'), 'export const a = 1;\n', 'utf8');
+    await fs.writeFile(path.join(repoDir, 'src/b.mjs'), 'export const b = 2;\n', 'utf8');
+    await fs.writeFile(path.join(repoDir, 'src/other.mjs'), 'export const other = 3;\n', 'utf8');
+    await execFileAsync('git', ['add', '.'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    let patchCalls = 0;
+    const events = [];
+    const mockMcp = {
+      async callToolJson(tool, args) {
+        if (tool === 'ollama_status') {
+          return { roleModels: { code: 'qwen2.5-coder:7b', verify: 'qwen2.5-coder:14b' } };
+        }
+        if (tool === 'ollama_repo_map') {
+          return { map: 'src/a.mjs (1L)\nsrc/b.mjs (1L)\nsrc/other.mjs (1L)' };
+        }
+        if (tool === 'ollama_extract') {
+          return { found: true, answer: 'a is 1', excerpts: [] };
+        }
+        if (tool === 'ollama_generate') {
+          if (args.format?.properties?.steps) {
+            return {
+              parsed: {
+                summary: 'Update a',
+                verify_command: '',
+                steps: [
+                  { id: 1, description: 'Update a to 10', files: ['src/a.mjs'], action: 'edit' },
+                  { id: 2, description: 'Ensure src/b.mjs remains unchanged', files: ['src/b.mjs'], action: 'edit' },
+                ],
+              },
+            };
+          }
+          patchCalls += 1;
+          if (patchCalls === 1) {
+            return {
+              parsed: {
+                operations: [{ type: 'edit', path: 'src/other.mjs', search: 'export const other = 3;', replace: 'export const other = 99;' }],
+                notes: 'wrong file',
+              },
+            };
+          }
+          return {
+            parsed: {
+              operations: [{ type: 'edit', path: 'src/a.mjs', search: 'export const a = 1;', replace: 'export const a = 10;' }],
+              notes: 'right file',
+            },
+          };
+        }
+        if (tool === 'ollama_review_changes') {
+          return { model: 'qwen2.5-coder:14b', llm_review: { risk_level: 'low', summary: 'ok' } };
+        }
+        throw new Error(`Unexpected mock tool: ${tool}`);
+      },
+    };
+
+    const report = await runOrchestratedTask({
+      mcpClient: mockMcp,
+      repoDir,
+      task: 'Update a to 10',
+      explicitFiles: ['src/a.mjs'],
+      yes: true,
+      onEvent: (ev) => events.push(ev),
+    });
+
+    assert.equal(report.status, 'completed');
+    assert.equal(report.plan.steps.length, 1);
+    assert.ok(events.some((e) => e.stage === 'step_attempt_failed' && e.phase === 'scope'));
+    assert.equal(await fs.readFile(path.join(repoDir, 'src/a.mjs'), 'utf8'), 'export const a = 10;\n');
+    assert.equal(await fs.readFile(path.join(repoDir, 'src/other.mjs'), 'utf8'), 'export const other = 3;\n');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
