@@ -14,10 +14,13 @@ import {
 import { OllamaMcpClient } from '../src/mcp-client.mjs';
 import {
   buildFrameworkHints,
+  extractReferencedPascalSymbols,
+  extractUnresolvedSymbols,
   filterAndValidateStepOps,
   formatNumberedFileSnippet,
   formatVerifyFailureFeedback,
   parseCommandString,
+  resolveSymbolImportHints,
   resolveVerifyCommandForStep,
   resolveVerifyCwd,
   runOrchestratedTask,
@@ -1392,4 +1395,45 @@ test('formatNumberedFileSnippet preserves structural anchors and buildFrameworkH
 
   assert.equal(buildFrameworkHints(['src/index.mjs'], '@Module abstract class Foo'), '');
   assert.equal(buildFrameworkHints(['app/src/Plain.kt'], 'data class Plain(val x: Int)'), '');
+});
+
+test('extractUnresolvedSymbols, extractReferencedPascalSymbols, and resolveSymbolImportHints resolve exact JVM imports', async () => {
+  const unresolved = extractUnresolvedSymbols(
+    [
+      "e: [ksp] InjectProcessingStep was unable to process 'VaultViewModel' because 'AgentLogicFaultCollector' could not be resolved.",
+      'e: file:///repo/MasterToolboxImpl.kt:12:5 Unresolved reference: AppErrorCollector',
+      "error TS2304: Cannot find name 'MissingWidget'.",
+    ].join('\n')
+  );
+  assert.deepEqual(unresolved, ['AgentLogicFaultCollector', 'AppErrorCollector', 'MissingWidget']);
+
+  const referenced = extractReferencedPascalSymbols(
+    'Create hook injecting AgentLogicFaultCollector, AppErrorCollector, and String into VaultViewModel.',
+    'import com.cronista.telemetry.AppErrorCollector\nclass VaultViewModel()'
+  );
+  assert.ok(referenced.includes('AgentLogicFaultCollector'));
+  assert.ok(!referenced.includes('AppErrorCollector'), 'Already imported symbol should be skipped');
+  assert.ok(!referenced.includes('VaultViewModel'), 'Already declared symbol should be skipped');
+  assert.ok(!referenced.includes('String'), 'Single-word type should be skipped');
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-import-hints-'));
+  try {
+    const repoDir = await initTempGitRepo(tmpRoot, 'repo', {
+      'app/src/telemetry/AgentLogicFaultCollector.kt':
+        'package com.cronista.telemetry\n\nenum class AgentFaultCode { TOOL_EXECUTION_MISMATCH }\nclass AgentLogicFaultCollector\n',
+      'app/src/telemetry/AppErrorCollector.kt':
+        'package com.cronista.telemetry\n\nclass AppErrorCollector\n',
+    });
+
+    const hints = await resolveSymbolImportHints(
+      repoDir,
+      ['AgentLogicFaultCollector', 'AgentFaultCode', 'AppErrorCollector'],
+      ['app/src/telemetry/AppErrorCollector.kt']
+    );
+    assert.ok(hints.some((l) => l.includes('import com.cronista.telemetry.AgentLogicFaultCollector')));
+    assert.ok(hints.some((l) => l.includes('import com.cronista.telemetry.AgentFaultCode')));
+    assert.ok(hints.some((l) => l.includes('import com.cronista.telemetry.AppErrorCollector')));
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
 });

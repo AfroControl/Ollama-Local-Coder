@@ -131,6 +131,135 @@ export function buildFrameworkHints(stepFiles = [], fileContext = '') {
   ].join('\n');
 }
 
+/**
+ * Extract unresolved symbol names from KSP, Kotlin, javac, or TypeScript diagnostics.
+ */
+export function extractUnresolvedSymbols(text = '') {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const patterns = [
+    /because\s+'([A-Z][A-Za-z0-9_]*)'\s+could not be resolved/g,
+    /Unresolved reference(?::|\s+)\s*([A-Za-z_][A-Za-z0-9_]*)/g,
+    /cannot find symbol[\s\S]{0,120}?symbol:\s+(?:class|interface|enum)\s+([A-Z][A-Za-z0-9_]*)/gi,
+    /Cannot find name\s+'([A-Z][A-Za-z0-9_]*)'/g,
+  ];
+  const out = [];
+  const seen = new Set();
+  for (const re of patterns) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const sym = String(m[1] || '').trim();
+      if (sym.length < 3 || seen.has(sym)) continue;
+      seen.add(sym);
+      out.push(sym);
+      if (out.length >= 8) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * Extract multi-hump PascalCase type names referenced in task/step text that are not
+ * already imported or declared in the current file content.
+ */
+export function extractReferencedPascalSymbols(text = '', existingFileContent = '') {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const matches = text.match(/\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/g) || [];
+  const out = [];
+  const seen = new Set();
+  for (const sym of matches) {
+    if (sym.length < 6 || seen.has(sym)) continue;
+    seen.add(sym);
+    const importRe = new RegExp(`^\\s*import\\s+[^\\n]*\\.${sym}\\b`, 'm');
+    const declRe = new RegExp(`\\b(?:class|interface|object|enum\\s+class|typealias)\\s+${sym}\\b`);
+    if (existingFileContent && (importRe.test(existingFileContent) || declRe.test(existingFileContent))) {
+      continue;
+    }
+    out.push(sym);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/**
+ * Resolve exact `import <package>.<Symbol>` hints for Kotlin/Java symbols by checking
+ * known paths and `git grep` declarations, then reading each candidate file's `package` line.
+ */
+export async function resolveSymbolImportHints(repoDir, symbols = [], knownPaths = []) {
+  const uniqueSymbols = [...new Set((symbols || []).map((s) => String(s || '').trim()).filter((s) => s.length >= 3))].slice(0, 8);
+  if (uniqueSymbols.length === 0) return [];
+
+  const normalizedKnown = Array.isArray(knownPaths)
+    ? knownPaths.map((p) => normalizeRelScopePath(p)).filter(Boolean)
+    : [];
+  const lines = [];
+  const seenLines = new Set();
+
+  for (const sym of uniqueSymbols) {
+    if (lines.length >= 12) break;
+    const candidateFiles = [];
+    const seenCandidates = new Set();
+
+    const addCandidate = (rel) => {
+      const clean = normalizeRelScopePath(rel);
+      if (!clean || seenCandidates.has(clean) || candidateFiles.length >= 2) return;
+      seenCandidates.add(clean);
+      candidateFiles.push(clean);
+    };
+
+    for (const kp of normalizedKnown) {
+      const base = path.posix.basename(kp);
+      if (base === `${sym}.kt` || base === `${sym}.java`) {
+        addCandidate(kp);
+      }
+    }
+
+    if (candidateFiles.length < 2) {
+      try {
+        const { stdout } = await execFileAsync(
+          'git',
+          [
+            'grep',
+            '-l',
+            '-E',
+            `\\b(class|interface|object|enum\\s+class|typealias)\\s+${sym}\\b`,
+            '--',
+            '*.kt',
+            '*.java',
+          ],
+          { cwd: repoDir, timeout: 5000 }
+        );
+        for (const row of String(stdout || '').split(/\r?\n/)) {
+          if (row.trim()) addCandidate(row.trim());
+        }
+      } catch {
+        // Ignore non-git repos or no grep matches
+      }
+    }
+
+    for (const relPath of candidateFiles) {
+      if (lines.length >= 12) break;
+      try {
+        const absPath = path.resolve(repoDir, relPath);
+        const content = await fs.readFile(absPath, 'utf8');
+        const head = content.slice(0, 600);
+        const pkgMatch = head.match(/^\s*package\s+([A-Za-z0-9_.]+)/m);
+        const hintLine = pkgMatch
+          ? `- import ${pkgMatch[1]}.${sym}   (${relPath})`
+          : `- Symbol ${sym} is defined in ${relPath}`;
+        if (!seenLines.has(hintLine)) {
+          seenLines.add(hintLine);
+          lines.push(hintLine);
+        }
+      } catch {
+        // Ignore unreadable candidate files
+      }
+    }
+  }
+
+  return lines;
+}
+
 async function getRecentlyCommittedTargetFiles(repoDir, targetPaths = []) {
   if (!targetPaths.length) return [];
   const targetSet = new Set(targetPaths.map(normalizeRelScopePath).filter(Boolean));
@@ -1015,6 +1144,18 @@ export async function runOrchestratedTask(options) {
       const hintText = [step.description, task, feedback].filter(Boolean).join('\n');
       const fileContext = await loadStepFiles(repoDir, step.files, maxCharsPerFile, hintText);
       const frameworkHints = buildFrameworkHints(step.files || [], fileContext);
+      const hasJvmStepFile = (step.files || []).some((fp) => /\.(kt|java)$/.test(String(fp || '')));
+      const proactiveImports = hasJvmStepFile
+        ? await resolveSymbolImportHints(
+            repoDir,
+            extractReferencedPascalSymbols(`${step.description}\n${task}`, fileContext),
+            discovery.knownPaths
+          )
+        : [];
+      const proactiveImportsBlock =
+        proactiveImports.length > 0
+          ? `Exact imports for symbols referenced by this step (add any you use to the file's import block):\n${proactiveImports.join('\n')}`
+          : '';
       const patchMaxTokens =
         role === 'verify'
           ? 4096
@@ -1036,6 +1177,7 @@ export async function runOrchestratedTask(options) {
         webResearch?.ok && webResearch.summaryText ? webResearch.summaryText : '',
         feedback ? `Previous attempt failed — fix this exact error:\n${feedback.slice(0, 3000)}` : '',
         `Current file contents (line numbers are for reference only — do NOT include line numbers in search/replace/content):\n\n${fileContext}`,
+        proactiveImportsBlock,
         frameworkHints,
         [
           'Strict output rules:',
@@ -1176,8 +1318,19 @@ export async function runOrchestratedTask(options) {
             allowDirty,
           });
           const formatted = formatVerifyFailureFeedback(verifyRes, stepVerify.displayCommand);
+          const unresolved = extractUnresolvedSymbols(`${formatted.primaryError}\n${formatted.feedback}`);
+          const importHints =
+            unresolved.length > 0
+              ? await resolveSymbolImportHints(repoDir, unresolved, discovery.knownPaths)
+              : [];
+          const importHintsBlock =
+            importHints.length > 0
+              ? `Resolved missing imports from repository (ADD these exact imports at the top of the edited file):\n${importHints.join('\n')}`
+              : '';
           lastError = formatted.primaryError;
-          feedback = formatted.feedback;
+          feedback = importHintsBlock
+            ? `${formatted.feedback.split('\n')[0]}\n${importHintsBlock}\n${formatted.feedback.split('\n').slice(1).join('\n')}`
+            : formatted.feedback;
           emit('step_attempt_failed', {
             stepId: step.id,
             attempt,
