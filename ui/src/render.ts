@@ -134,14 +134,14 @@ function renderTopbar(state: AppState): string {
           <button class="lc-project-btn" title="${esc(repoDir || t(lang, 'selectProject'))}" data-action="open-folder-picker" data-purpose="repo">
             <span>📁</span>
             <span class="lc-project-name">${esc(repoDir ? repoLabel(repoDir) : t(lang, 'selectProject'))}</span>
-            ${branchText ? `<span class="lc-project-branch"><span class="lc-status-dot ${branchDotClass}"></span>${esc(branchText)}</span>` : ''}
+            ${branchText ? `<span class="lc-project-branch" title="${esc(branchText)}"><span class="lc-status-dot ${branchDotClass}"></span><span class="lc-project-branch-text">${esc(branchText)}</span></span>` : ''}
           </button>
           <button class="lc-btn lc-btn-sm" title="${esc(t(lang, 'chooseProjectFolder'))}" data-action="open-folder-picker" data-purpose="repo">${esc(t(lang, 'browse'))}</button>
         </div>
         <div class="lc-topbar-right">
           <button class="lc-pill-btn ${ollamaOk ? 'ok' : 'err'}" title="${esc(t(lang, 'modelsTitle'))} (${esc(activeCode)} / ${esc(activeVerify)})" data-action="open-models">
             <span class="lc-status-dot ${ollamaOk ? 'ok' : 'err'}"></span>
-            <span>${esc(modelPillText)}</span>
+            <span class="lc-pill-text">${esc(modelPillText)}</span>
           </button>
           <button class="lc-btn lc-btn-sm" title="${esc(t(lang, 'diffTitle'))}" data-action="open-diff" ${repoDir ? '' : 'disabled'}>${esc(t(lang, 'diff'))}</button>
           <button class="lc-btn lc-btn-sm" title="${esc(t(lang, 'switchLangTitle'))}" data-action="toggle-lang">${lang === 'en' ? 'ES' : 'EN'}</button>
@@ -532,7 +532,7 @@ function renderMessage(msg: any, state: AppState): string {
         </details>`
       : '';
     const unblockAction =
-      (r.status === 'failed' || r.status === 'partial') && state.capabilities.canSendMessage
+      (r.status === 'failed' || r.status === 'partial') && state.capabilities.canMessage
         ? `<div class="lc-row" style="margin-top:8px;align-items:center;gap:8px">
             <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="escalate-to-cloud" data-msg-id="${esc(msg.id || '')}">☁ Unblock in Cloud</button>
             <span style="font-size:11px;color:var(--lc-text-3)">Sends the failed phase/step to chat so the cloud agent fixes just the blocker and Local Coder resumes.</span>
@@ -560,11 +560,18 @@ function renderMessage(msg: any, state: AppState): string {
           ${renderProgressChecklist(p, state.lang, false)}
         </details>`
       : '';
+    const unblockAction = state.capabilities.canMessage
+      ? `<div class="lc-row" style="margin-top:8px;align-items:center;gap:8px">
+          <button class="lc-btn lc-btn-primary lc-btn-sm" data-action="escalate-to-cloud" data-msg-id="${esc(msg.id || '')}">☁ Unblock in Cloud</button>
+          <span style="font-size:11px;color:var(--lc-text-3)">Sends this error to chat so the cloud agent fixes just the blocker and Local Coder resumes.</span>
+        </div>`
+      : '';
     return `
       <div class="lc-msg error">
         <div class="lc-msg-header"><strong>${esc(t(state.lang, 'error'))}</strong><span>${esc(ts)}</span></div>
         <div>${esc(msg.text || '')}</div>
         ${collapsedProgress}
+        ${unblockAction}
       </div>
     `;
   }
@@ -678,14 +685,30 @@ function renderComposer(state: AppState): string {
     }
 
     const selectedPlan = getSelectedPlan(state);
+    const allPhases = selectedPlan?.phases || [];
+    const completedPhases = allPhases.filter((ph) => ph.completed);
+    const pendingPhases = allPhases.filter((ph) => !ph.completed);
+    const isEs = state.lang === 'es';
     const planOptions = state.plans
       .map(
         (p) =>
-          `<option value="${esc(p.planDir)}" ${selectedPlan?.planDir === p.planDir ? 'selected' : ''}>${esc(p.planName)} (${p.phaseCount} phases)</option>`
+          `<option value="${esc(p.planDir)}" ${selectedPlan?.planDir === p.planDir ? 'selected' : ''}>${esc(p.planName)} (${p.completedCount ? `${p.completedCount}/${p.phaseCount} done` : `${p.phaseCount} phases`})</option>`
       )
       .join('');
-    const phaseRows = (selectedPlan?.phases || [])
+    const phaseRows = allPhases
       .map((ph) => {
+        if (ph.completed) {
+          const sourceLabel = ph.completedBy === 'git' ? 'git' : ph.completedBy === 'session' ? 'session' : 'detected';
+          return `
+            <label class="lc-phase-row completed" title="${esc(isEs ? `Completada (${sourceLabel}) — bloqueada para no repetirla` : `Completed (${sourceLabel}) — locked`)}">
+              <input type="checkbox" checked disabled />
+              <div>
+                <strong>${ph.index}. ${esc(ph.fileName)}</strong><span class="lc-phase-done-badge">✓ ${esc(isEs ? 'Hecha' : 'Done')}</span> — ${esc(ph.task)}
+                ${ph.files?.length ? `<div style="color:var(--lc-text-3);font-size:11px">${esc(ph.files.join(', '))}</div>` : ''}
+              </div>
+            </label>
+          `;
+        }
         const checked =
           state.selectedPhaseIds.length === 0 || state.selectedPhaseIds.includes(ph.id);
         return `
@@ -699,12 +722,36 @@ function renderComposer(state: AppState): string {
         `;
       })
       .join('');
-    const fromOptions = (selectedPlan?.phases || [])
-      .map(
-        (ph) =>
-          `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>${esc(t(state.lang, 'fromPhase', { n: ph.index }))}</option>`
+    const fromOptions = allPhases
+      .map((ph) =>
+        ph.completed
+          ? `<option value="${ph.index}" disabled>✓ ${esc(t(state.lang, 'fromPhase', { n: ph.index }))} · ${esc(ph.id.slice(0, 24))} (${isEs ? 'hecha' : 'done'})</option>`
+          : `<option value="${ph.index}" ${state.startFromPhase === String(ph.index) ? 'selected' : ''}>${esc(t(state.lang, 'fromPhase', { n: ph.index }))} · ${esc(ph.id.slice(0, 28))}</option>`
       )
       .join('');
+    const selectedPendingCount =
+      state.selectedPhaseIds.length === 0
+        ? pendingPhases.length
+        : pendingPhases.filter((p) => state.selectedPhaseIds.includes(p.id)).length;
+    const countLabel = completedPhases.length > 0
+      ? `${selectedPendingCount}/${pendingPhases.length} ${isEs ? 'pendientes' : 'pending'} · ${completedPhases.length} ${isEs ? 'hechas' : 'done'}`
+      : `${selectedPendingCount}/${allPhases.length}`;
+    const phasePickerBar = selectedPlan
+      ? `<div class="lc-plan-picker-bar">
+          <button type="button" class="lc-plan-toggle" data-action="toggle-phase-collapse" title="Collapse or show the phase checklist">
+            ${state.phaseListMode === 'collapsed' ? '▸' : '▾'} ${esc(isEs ? 'Fases' : 'Phases')} (${esc(countLabel)})
+          </button>
+          <div style="display:flex;align-items:center;gap:4px">
+            ${state.selectedPhaseIds.length > 0 && pendingPhases.length > 0 ? `<button type="button" class="lc-plan-toggle" data-action="select-all-phases" title="${esc(isEs ? 'Marcar todas las pendientes' : 'Check all pending phases')}">${esc(isEs ? 'Todas' : 'All')}</button>` : ''}
+            ${state.phaseListMode !== 'collapsed' ? `<button type="button" class="lc-plan-toggle" data-action="toggle-phase-expand" title="Expand or compact phase list">${state.phaseListMode === 'expanded' ? '⤡ Compact' : '⤢ Expand'}</button>` : ''}
+          </div>
+        </div>`
+      : '';
+    const phasePickerBody =
+      selectedPlan && state.phaseListMode !== 'collapsed'
+        ? `<div class="lc-plan-picker ${state.phaseListMode === 'expanded' ? 'expanded' : ''}">${phaseRows}</div>`
+        : '';
+    const allDone = Boolean(selectedPlan) && pendingPhases.length === 0;
 
     return `
       <div class="lc-composer">
@@ -717,10 +764,11 @@ function renderComposer(state: AppState): string {
         </div>
         ${selectedPlan ? `<div class="lc-plan-path-caption" title="${esc(selectedPlan.planDir)}">${esc(selectedPlan.planDir)}</div>` : ''}
         ${newPlanForm}
-        ${selectedPlan ? `<div class="lc-plan-picker">${phaseRows}</div>` : ''}
-        <div class="lc-row" style="justify-content:space-between">
-          <select class="lc-select" style="width:auto;min-width:130px" id="lc-from-phase">${fromOptions || `<option value="1">${esc(t(state.lang, 'fromPhase', { n: 1 }))}</option>`}</select>
-          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy || !selectedPlan ? 'disabled' : ''}>${esc(t(state.lang, 'runPlan'))}</button>
+        ${phasePickerBar}
+        ${phasePickerBody}
+        <div class="lc-row" style="justify-content:space-between;gap:8px">
+          <select class="lc-select" style="width:auto;min-width:160px;max-width:65%" id="lc-from-phase" title="Resume shortcut: skips phases before the selected phase and runs from here onward (combines with checked boxes).">${fromOptions || `<option value="1">${esc(t(state.lang, 'fromPhase', { n: 1 }))}</option>`}</select>
+          <button class="lc-btn lc-btn-primary" data-action="start-job" ${busy || !selectedPlan || allDone ? 'disabled' : ''} ${allDone ? `title="${esc(isEs ? 'Todas las fases completadas' : 'All phases completed')}"` : ''}>${esc(t(state.lang, 'runPlan'))}</button>
         </div>
       </div>
     `;

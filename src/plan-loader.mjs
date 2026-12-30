@@ -1,12 +1,19 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const IGNORED_FILES = new Set(['readme.md', 'report.md']);
 
 function stripQuotes(val) {
   const s = String(val ?? '').trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1);
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'");
   }
   return s;
 }
@@ -338,4 +345,102 @@ export async function exportPlanFolder({
     createdFiles,
     skippedFiles,
   };
+}
+
+function normalizePhaseFilePath(fp) {
+  return String(fp || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+async function collectGitChangedFilesFromBase(repoDir) {
+  const root = path.resolve(repoDir);
+  try {
+    await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: root });
+  } catch {
+    return null;
+  }
+
+  for (const base of ['master', 'main']) {
+    try {
+      const { stdout: mergeBaseOut } = await execFileAsync('git', ['merge-base', 'HEAD', base], { cwd: root });
+      const mergeBase = mergeBaseOut.trim();
+      if (!mergeBase) continue;
+      const { stdout: headOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: root });
+      if (headOut.trim() === mergeBase) continue;
+      const { stdout: diffOut } = await execFileAsync(
+        'git',
+        ['diff', '--name-only', `${mergeBase}..HEAD`],
+        { cwd: root, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const set = new Set();
+      for (const line of diffOut.split(/\r?\n/)) {
+        const clean = normalizePhaseFilePath(line);
+        if (clean) set.add(clean);
+      }
+      return set;
+    } catch {
+      // Try next base branch
+    }
+  }
+  return null;
+}
+
+/**
+ * Read-only detector that marks phases already completed via:
+ *   1) recorded non-dry-run completions in SessionStore (`sessionCompletedIds`), or
+ *   2) unique target files already committed on the current branch relative to master/main
+ *      and present on disk (later phases that only re-edit earlier phases' files do not false-positive).
+ */
+export async function detectCompletedPhases({
+  repoDir,
+  phases = [],
+  sessionCompletedIds = new Set(),
+}) {
+  const result = {};
+  const sessionIds =
+    sessionCompletedIds instanceof Set
+      ? sessionCompletedIds
+      : new Set(Array.isArray(sessionCompletedIds) ? sessionCompletedIds : []);
+
+  const changedFiles = repoDir ? await collectGitChangedFilesFromBase(repoDir) : null;
+  const seenInEarlierPhases = new Set();
+
+  for (const phase of phases) {
+    const phaseId = phase?.id || '';
+    const fileName = phase?.fileName || '';
+    const phaseFiles = (Array.isArray(phase?.files) ? phase.files : [])
+      .map(normalizePhaseFilePath)
+      .filter(Boolean);
+
+    if (sessionIds.has(phaseId) || (fileName && sessionIds.has(fileName))) {
+      result[phaseId] = { completed: true, completedBy: 'session' };
+    } else if (changedFiles && phaseFiles.length > 0) {
+      const hasUniqueFile = phaseFiles.some((f) => !seenInEarlierPhases.has(f));
+      let allInGitAndOnDisk = hasUniqueFile;
+      if (allInGitAndOnDisk) {
+        for (const rel of phaseFiles) {
+          if (!changedFiles.has(rel)) {
+            allInGitAndOnDisk = false;
+            break;
+          }
+          try {
+            await fs.access(path.resolve(repoDir, rel));
+          } catch {
+            allInGitAndOnDisk = false;
+            break;
+          }
+        }
+      }
+      result[phaseId] = allInGitAndOnDisk
+        ? { completed: true, completedBy: 'git' }
+        : { completed: false, completedBy: null };
+    } else {
+      result[phaseId] = { completed: false, completedBy: null };
+    }
+
+    for (const rel of phaseFiles) {
+      seenInEarlierPhases.add(rel);
+    }
+  }
+
+  return result;
 }

@@ -7,6 +7,7 @@ import { inspectRepo } from '../src/git-guard.mjs';
 import { recommendModelsFromInstalled } from '../src/model-catalog.mjs';
 import { assertSafeRepoPath } from '../src/patch-engine.mjs';
 import {
+  detectCompletedPhases,
   exportPlanFolder,
   loadPlanDirectory,
   scaffoldPlanDirectory,
@@ -513,6 +514,81 @@ async function scanPlansWithLegacy({ repo_dir, base_dir }, defaultRepoDir) {
   };
 }
 
+async function collectSessionCompletedPhaseIds(sessionStore, repoDir, planDir) {
+  const completed = new Set();
+  if (!sessionStore || typeof sessionStore.listSessions !== 'function') return completed;
+  try {
+    const summaries = await sessionStore.listSessions({
+      includeAll: true,
+      repoDir: repoDir || '',
+    });
+    const normPlan = planDir ? path.resolve(planDir) : '';
+    for (const sum of summaries) {
+      if (normPlan && sum.planDir && path.resolve(sum.planDir) !== normPlan) {
+        continue;
+      }
+      const doc = await sessionStore.getSession(sum.id);
+      if (!doc || !Array.isArray(doc.messages)) continue;
+      for (const msg of doc.messages) {
+        const p = msg?.payload;
+        if (!p || typeof p !== 'object') continue;
+        if (msg.kind === 'report' && p.branch?.dryRun !== true && Array.isArray(p.results)) {
+          for (const r of p.results) {
+            if (r?.status === 'completed') {
+              if (r.id) completed.add(String(r.id));
+              if (r.fileName) completed.add(String(r.fileName));
+            }
+          }
+        } else if (
+          msg.kind === 'step_event' &&
+          p.stage === 'phase_done' &&
+          p.status === 'completed'
+        ) {
+          if (p.phaseId) completed.add(String(p.phaseId));
+          if (p.fileName) completed.add(String(p.fileName));
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: fall back to git detection only
+  }
+  return completed;
+}
+
+async function annotatePlansWithCompletion(plansInfo, { sessionStore, repoDir }) {
+  if (!plansInfo || !Array.isArray(plansInfo.plans) || plansInfo.plans.length === 0) {
+    return plansInfo;
+  }
+  const effectiveRepo = plansInfo.detectedRepoRoot || repoDir || '';
+  const annotated = [];
+  for (const plan of plansInfo.plans) {
+    const sessionCompletedIds = await collectSessionCompletedPhaseIds(
+      sessionStore,
+      effectiveRepo,
+      plan.planDir
+    );
+    const completionMap = await detectCompletedPhases({
+      repoDir: effectiveRepo,
+      phases: plan.phases || [],
+      sessionCompletedIds,
+    });
+    const phases = (plan.phases || []).map((ph) => {
+      const info = completionMap[ph.id] || { completed: false, completedBy: null };
+      return {
+        ...ph,
+        completed: Boolean(info.completed),
+        completedBy: info.completedBy || null,
+      };
+    });
+    annotated.push({
+      ...plan,
+      phases,
+      completedCount: phases.filter((ph) => ph.completed).length,
+    });
+  }
+  return { ...plansInfo, plans: annotated };
+}
+
 export function createAppHandlers({
   sessionStore,
   jobManager,
@@ -576,7 +652,11 @@ export function createAppHandlers({
         probeOllamaStatus(mcpClientFactory, repoDir),
         repoDir ? inspectRepo(repoDir).catch(() => null) : Promise.resolve(null),
       ]);
-      const plansInfo = await scanPlansWithLegacy({ repo_dir: repoDir }, defaultRepoDir);
+      const rawPlansInfo = await scanPlansWithLegacy({ repo_dir: repoDir }, defaultRepoDir);
+      const plansInfo = await annotatePlansWithCompletion(rawPlansInfo, {
+        sessionStore,
+        repoDir,
+      });
       const recentRepos = Array.from(
         new Set([repoDir, ...sessions.map((s) => s.repoDir)].filter(Boolean))
       ).slice(0, 12);
@@ -650,7 +730,11 @@ export function createAppHandlers({
     },
 
     async app_scan_plans(args = {}) {
-      const info = await scanPlansWithLegacy(args, defaultRepoDir);
+      const rawInfo = await scanPlansWithLegacy(args, defaultRepoDir);
+      const info = await annotatePlansWithCompletion(rawInfo, {
+        sessionStore,
+        repoDir: args.repo_dir || defaultRepoDir || '',
+      });
       return { ok: true, ...info };
     },
 

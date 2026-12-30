@@ -1,3 +1,4 @@
+import { buildCloudUnblockPrompt } from '../../src/unblock-prompt.mjs';
 import { formatDuration, saveLang } from './i18n.ts';
 import { renderApp } from './render.ts';
 import { createInitialState, type CoderMode } from './state.ts';
@@ -87,6 +88,21 @@ async function refreshSessions() {
   state.sessions = res.sessions || [];
 }
 
+function syncPlanPhaseSelection() {
+  const plan = state.plans.find((p) => p.planDir === state.selectedPlanDir) || state.plans[0];
+  if (!plan) return;
+  const pending = (plan.phases || []).filter((p) => !p.completed);
+  const pendingIds = new Set(pending.map((p) => p.id));
+  if (state.selectedPhaseIds.length > 0) {
+    state.selectedPhaseIds = state.selectedPhaseIds.filter((id) => pendingIds.has(id));
+  }
+  const curFrom = Number.parseInt(state.startFromPhase || '1', 10);
+  const curPhase = (plan.phases || []).find((p) => p.index === curFrom);
+  if (pending.length > 0 && (!curPhase || curPhase.completed)) {
+    state.startFromPhase = String(pending[0].index);
+  }
+}
+
 async function refreshPlans(repoDir?: string, baseDir?: string) {
   const targetRepo = repoDir || state.activeSession?.repoDir || state.defaultRepoDir;
   const targetBase = baseDir !== undefined ? baseDir : state.customPlansBaseDir;
@@ -102,6 +118,7 @@ async function refreshPlans(repoDir?: string, baseDir?: string) {
     state.selectedPhaseIds = [];
     state.startFromPhase = '1';
   }
+  syncPlanPhaseSelection();
 }
 
 function basenameLabel(dirPath: string): string {
@@ -337,6 +354,7 @@ async function pollActiveJob() {
       state.activeProgress = null;
       state.activeStartedAt = '';
       state.activityLogOpen = false;
+      await refreshPlans();
       paint();
       return;
     }
@@ -404,11 +422,24 @@ async function handleStartJob() {
       showToast('Select a plan folder first.', true);
       return;
     }
+    const plan = state.plans.find((p) => p.planDir === state.selectedPlanDir) || state.plans[0];
+    const pendingIds = (plan?.phases || []).filter((p) => !p.completed).map((p) => p.id);
+    if (pendingIds.length === 0) {
+      showToast('All phases in this plan are already completed.', true);
+      return;
+    }
+    const allowedPending = new Set(pendingIds);
+    const chosen =
+      state.selectedPhaseIds.length > 0
+        ? state.selectedPhaseIds.filter((id) => allowedPending.has(id))
+        : pendingIds;
+    if (chosen.length === 0) {
+      showToast('Select at least one pending phase.', true);
+      return;
+    }
     params.planDir = state.selectedPlanDir;
     params.startFromPhase = state.startFromPhase || '1';
-    if (state.selectedPhaseIds.length > 0) {
-      params.selectedPhases = state.selectedPhaseIds;
-    }
+    params.selectedPhases = chosen;
   } else if (mode === 'test') {
     if (!state.composerTarget.trim()) {
       showToast('Specify the source file.', true);
@@ -526,6 +557,7 @@ function bindInputs() {
       state.selectedPlanDir = planSel.value;
       state.selectedPhaseIds = [];
       state.startFromPhase = '1';
+      syncPlanPhaseSelection();
       paint();
     });
   }
@@ -684,11 +716,24 @@ root.addEventListener('click', async (ev) => {
       state.selectedPlanDir = created.planDir;
       await refreshPlans();
       showToast(`Plan created: ${created.planName}`);
+    } else if (action === 'toggle-phase-collapse') {
+      state.phaseListMode = state.phaseListMode === 'collapsed' ? 'normal' : 'collapsed';
+      paint();
+    } else if (action === 'toggle-phase-expand') {
+      state.phaseListMode = state.phaseListMode === 'expanded' ? 'normal' : 'expanded';
+      paint();
+    } else if (action === 'select-all-phases') {
+      state.selectedPhaseIds = [];
+      state.startFromPhase = '1';
+      syncPlanPhaseSelection();
+      paint();
     } else if (action === 'toggle-phase') {
       const id = el.dataset.id!;
       const plan = state.plans.find((p) => p.planDir === state.selectedPlanDir);
-      const allIds = (plan?.phases || []).map((p) => p.id);
-      const current = state.selectedPhaseIds.length === 0 ? [...allIds] : [...state.selectedPhaseIds];
+      const targetPhase = (plan?.phases || []).find((p) => p.id === id);
+      if (targetPhase?.completed) return;
+      const pendingIds = (plan?.phases || []).filter((p) => !p.completed).map((p) => p.id);
+      const current = state.selectedPhaseIds.length === 0 ? [...pendingIds] : [...state.selectedPhaseIds];
       const idx = current.indexOf(id);
       if (idx === -1) current.push(id);
       else current.splice(idx, 1);
@@ -793,47 +838,17 @@ root.addEventListener('click', async (ev) => {
       const branch = r.branch?.branch || state.activeSession.activeBranch || 'n/a';
       const repoDir = state.activeSession.repoDir || state.defaultRepoDir || 'n/a';
       const planDir = r.planDir || state.activeSession.planDir || state.selectedPlanDir || '';
-      const results = Array.isArray(r.results) ? r.results : [];
-      const donePhases = results
-        .filter((ph: any) => ph.status === 'completed')
-        .map((ph: any) => ph.fileName || ph.id);
-      const failedPhase = results.find((ph: any) => ph.status === 'failed' || ph.status === 'partial');
-      const allSteps = Array.isArray(failedPhase?.steps) ? failedPhase.steps : Array.isArray(r.steps) ? r.steps : [];
-      const committedSteps = allSteps
-        .filter((st: any) => st.status === 'committed')
-        .map((st: any) => `#${st.id}: ${st.description || ''} (${(st.touchedFiles || []).join(', ')})`);
-      const failedStep = allSteps.find((st: any) => st.status === 'rolled_back' || st.status === 'failed');
-
-      const activePlan = state.plans.find((p) => p.planDir === planDir);
-      const nextPhaseIdx = (() => {
-        if (!activePlan || !failedPhase) return '';
-        const idx = activePlan.phases.findIndex((p) => p.id === failedPhase.id || p.fileName === failedPhase.fileName);
-        if (idx >= 0 && idx + 1 < activePlan.phases.length) {
-          return String(activePlan.phases[idx + 1].index);
-        }
-        return '';
-      })();
-
-      const lines = [
-        `Local Coder unblock request — sheet "${state.activeSession.title}"`,
-        `- Repo: ${repoDir}`,
-        `- Branch: ${branch}`,
-        ...(planDir ? [`- Plan folder: ${planDir}`] : []),
-        ...(donePhases.length > 0 ? [`- Completed phases: ${donePhases.join(', ')}`] : []),
-        ...(failedPhase ? [`- Blocked phase: ${failedPhase.fileName || failedPhase.id} (${failedPhase.status})`] : []),
-        ...(committedSteps.length > 0 ? [`- Already committed steps in blocked phase: ${committedSteps.join('; ')}`] : []),
-        ...(failedStep
-          ? [
-              `- Failed step: #${failedStep.id} ${failedStep.description || ''}`.trim(),
-              ...(failedStep.touchedFiles?.length ? [`- Step files: ${failedStep.touchedFiles.join(', ')}`] : []),
-              `- Error: ${failedStep.error || failedPhase?.blockedReason || r.blockedReason || 'unknown error'}`,
-            ]
-          : [`- Error: ${failedPhase?.blockedReason || r.blockedReason || targetMsg?.text || 'unknown error'}`]),
-        ...(nextPhaseIdx ? [`- Next phase after unblock: From phase ${nextPhaseIdx}`] : []),
-        '',
-        `Please unblock ONLY the failed step above on branch "${branch}" without redoing already-committed work, verify it compiles/passes tests, commit locally on this branch (do not push) so the working tree stays clean, and tell me which phase to resume in Local Coder.`,
-      ];
-      const ok = await transport.sendMessageToHost(lines.join('\n'));
+      const activePlan = state.plans.find((p) => p.planDir === planDir) || null;
+      const promptText = buildCloudUnblockPrompt({
+        sessionTitle: state.activeSession.title,
+        repoDir,
+        branch,
+        planDir,
+        report: r,
+        activePlan,
+        fallbackError: targetMsg?.text || '',
+      });
+      const ok = await transport.sendMessageToHost(promptText);
       showToast(ok ? 'Sent unblock handoff to cloud chat.' : 'Not available on this surface.', !ok);
     } else if (action === 'attach-context' || action === 'send-to-host') {
       if (!state.activeSession) return;
@@ -900,6 +915,7 @@ async function bootstrap() {
   state.plansBaseDir = boot.plansInfo?.baseDir || '';
   state.plans = boot.plansInfo?.plans || [];
   state.selectedPlanDir = state.activeSession?.planDir || state.plans[0]?.planDir || '';
+  syncPlanPhaseSelection();
 
   if (state.activeSession?.activeJob?.jobId) {
     state.activeJobId = state.activeSession.activeJob.jobId;

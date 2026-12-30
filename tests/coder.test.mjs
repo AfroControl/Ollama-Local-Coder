@@ -13,12 +13,16 @@ import {
 } from '../src/git-guard.mjs';
 import { OllamaMcpClient } from '../src/mcp-client.mjs';
 import {
+  buildFrameworkHints,
+  filterAndValidateStepOps,
   formatNumberedFileSnippet,
+  formatVerifyFailureFeedback,
   parseCommandString,
   resolveVerifyCommandForStep,
   resolveVerifyCwd,
   runOrchestratedTask,
 } from '../src/orchestrator.mjs';
+import { buildCloudUnblockPrompt } from '../src/unblock-prompt.mjs';
 import { applyPatchBatch, parseSearchReplaceBlocks } from '../src/patch-engine.mjs';
 import {
   extractPathHints,
@@ -27,6 +31,7 @@ import {
 } from '../src/path-resolver.mjs';
 import { inferTestOutputPath, runPlanDirectoryWorkflow } from '../src/workflows.mjs';
 import {
+  detectCompletedPhases,
   loadPlanDirectory,
   parsePhaseMarkdown,
   scaffoldPlanDirectory,
@@ -1109,4 +1114,282 @@ test('13. orchestrator shows new explicitFiles in planPrompt, remaps hallucinate
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('14. parsePhaseMarkdown unescapes double-quoted YAML verify filters for parseCommandString', () => {
+  const md = [
+    '---',
+    'task: "Add unit tests"',
+    'files:',
+    '  - "app/src/test/FooTest.kt"',
+    'verify: "./gradlew :app:testDebugUnitTest --tests \\"com.example.FooTest\\""',
+    'web: false',
+    '---',
+    'Create FooTest.',
+  ].join('\n');
+  const phase = parsePhaseMarkdown(md, '06b.md');
+  assert.equal(phase.verify, './gradlew :app:testDebugUnitTest --tests "com.example.FooTest"');
+  assert.deepEqual(parseCommandString(phase.verify), {
+    command: './gradlew',
+    args: [':app:testDebugUnitTest', '--tests', 'com.example.FooTest'],
+  });
+
+  const singleQuoted = parsePhaseMarkdown(
+    '---\ntask: "It\'s ok"\nverify: \'echo \'\'hi\'\'\'\n---\n',
+    '07.md'
+  );
+  assert.equal(singleQuoted.verify, "echo 'hi'");
+});
+
+test('15. detectCompletedPhases detects git-committed unique files and session records without false positives', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-completed-phases-'));
+  try {
+    const repoDir = path.join(dir, 'repo');
+    await fs.mkdir(path.join(repoDir, 'src'), { recursive: true });
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    await fs.writeFile(path.join(repoDir, 'README.md'), '# Repo\n', 'utf8');
+    await execFileAsync('git', ['add', '.'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    await execFileAsync('git', ['checkout', '-b', 'local-coder/feature'], { cwd: repoDir });
+    await fs.writeFile(path.join(repoDir, 'src/one.mjs'), 'export const one = 1;\n', 'utf8');
+    await execFileAsync('git', ['add', '.'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'add one'], { cwd: repoDir });
+
+    const phases = [
+      { id: '01-one', fileName: '01-one.md', files: ['src/one.mjs'] },
+      { id: '02-two', fileName: '02-two.md', files: ['src/two.mjs'] },
+      { id: '03-reedit', fileName: '03-reedit.md', files: ['src/one.mjs'] },
+    ];
+
+    const detected = await detectCompletedPhases({ repoDir, phases });
+    assert.deepEqual(detected['01-one'], { completed: true, completedBy: 'git' });
+    assert.deepEqual(detected['02-two'], { completed: false, completedBy: null });
+    assert.deepEqual(detected['03-reedit'], { completed: false, completedBy: null });
+
+    const withSession = await detectCompletedPhases({
+      repoDir,
+      phases,
+      sessionCompletedIds: new Set(['03-reedit']),
+    });
+    assert.deepEqual(withSession['03-reedit'], { completed: true, completedBy: 'session' });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('formatVerifyFailureFeedback prioritizes KSP/Dagger diagnostics ahead of Gradle wrapper', () => {
+  const formatted = formatVerifyFailureFeedback(
+    {
+      ok: false,
+      compiler_errors: [
+        'e: [ksp] [Dagger/MissingBinding] com.cronista.espectro.core.data.telemetry.AgentLogicFaultCollector cannot be provided without an @Provides-annotated method.',
+        '    com.cronista.espectro.core.data.telemetry.AgentLogicFaultCollector is injected at',
+        'e: file:///repo/AppModule.kt:212:12 Unresolved reference: BuildConfig',
+      ],
+      triage: {
+        has_error: true,
+        severity: 'error',
+        primary_error: 'KSP failed with exit code: PROCESSING_ERROR',
+        locations: [],
+        summary: 'Task :app:kspDebugKotlin failed',
+        suggested_next_step: 'Fix build',
+      },
+    },
+    './gradlew :app:compileDebugKotlin'
+  );
+  assert.match(formatted.primaryError, /\[Dagger\/MissingBinding\]/);
+  assert.doesNotMatch(formatted.primaryError, /^KSP failed with exit code/);
+  assert.ok(
+    formatted.feedback.indexOf('Exact compiler/processor diagnostics:') <
+      formatted.feedback.indexOf('"primary_error"')
+  );
+
+  // Fallback extraction from tail when compiler_errors is absent
+  const fromTail = formatVerifyFailureFeedback(
+    {
+      ok: false,
+      tail: [
+        '> Task :app:kspDebugKotlin FAILED',
+        'e: [ksp] Missing qualifier @ApplicationScope',
+        'A failure occurred while executing com.google.devtools.ksp.gradle.KspAAWorkerAction',
+      ].join('\n'),
+      triage: {
+        primary_error: 'A failure occurred while executing com.google.devtools.ksp.gradle.KspAAWorkerAction',
+      },
+    },
+    './gradlew :app:compileDebugKotlin'
+  );
+  assert.match(fromTail.primaryError, /Missing qualifier @ApplicationScope/);
+  assert.match(fromTail.feedback, /Exact compiler\/processor diagnostics:/);
+});
+
+test('filterAndValidateStepOps drops redundant prior-step edits and rejects truly out-of-scope ops', () => {
+  const prior = new Set(['app/src/AuditorPrompts.kt']);
+  const assigned = ['app/src/SynapticVaultAuditorPlugin.kt'];
+
+  const filtered = filterAndValidateStepOps(
+    [
+      { type: 'edit', path: 'app/src/AuditorPrompts.kt', search: 'a', replace: 'b' },
+      { type: 'edit', path: 'app/src/SynapticVaultAuditorPlugin.kt', search: 'c', replace: 'd' },
+    ],
+    assigned,
+    prior
+  );
+  assert.equal(filtered.ok, true);
+  assert.deepEqual(filtered.droppedRedundantPaths, ['app/src/AuditorPrompts.kt']);
+  assert.equal(filtered.operations.length, 1);
+  assert.equal(filtered.operations[0].path, 'app/src/SynapticVaultAuditorPlugin.kt');
+
+  const onlyPrior = filterAndValidateStepOps(
+    [{ type: 'edit', path: 'app/src/AuditorPrompts.kt', search: 'a', replace: 'b' }],
+    assigned,
+    prior
+  );
+  assert.equal(onlyPrior.ok, false);
+  assert.match(onlyPrior.error, /Scope error:/);
+
+  const foreign = filterAndValidateStepOps(
+    [
+      { type: 'edit', path: 'app/src/SynapticVaultAuditorPlugin.kt', search: 'c', replace: 'd' },
+      { type: 'edit', path: 'app/src/UnrelatedFile.kt', search: 'x', replace: 'y' },
+    ],
+    assigned,
+    prior
+  );
+  assert.equal(foreign.ok, false);
+  assert.match(foreign.error, /UnrelatedFile\.kt/);
+});
+
+test('buildCloudUnblockPrompt keeps same phase when steps or files remain and advances on last step', () => {
+  const activePlan = {
+    phases: [
+      {
+        index: 10,
+        id: '08-di-worker',
+        fileName: '08-android-di-worker-and-startup.md',
+        files: [
+          'app/src/AppModule.kt',
+          'app/src/TelemetryErrorReportWorker.kt',
+          'app/src/CronistaApp.kt',
+        ],
+      },
+      {
+        index: 11,
+        id: '09a-override',
+        fileName: '09a-android-override.md',
+        files: ['app/src/VaultViewModel.kt'],
+      },
+    ],
+  };
+
+  const midPhasePrompt = buildCloudUnblockPrompt({
+    sessionTitle: 'Sheet 4',
+    repoDir: '/repo',
+    branch: 'local-coder/test',
+    planDir: '/repo/local-plans/test',
+    activePlan,
+    report: {
+      results: [
+        {
+          id: '08-di-worker',
+          fileName: '08-android-di-worker-and-startup.md',
+          status: 'failed',
+          plan: {
+            steps: [
+              { id: 1, description: 'Provide DAOs in AppModule', files: ['app/src/AppModule.kt'] },
+              { id: 2, description: 'Create TelemetryErrorReportWorker', files: ['app/src/TelemetryErrorReportWorker.kt'] },
+              { id: 3, description: 'Hook CronistaApp', files: ['app/src/CronistaApp.kt'] },
+            ],
+          },
+          steps: [
+            {
+              id: 1,
+              description: 'Provide DAOs in AppModule',
+              status: 'rolled_back',
+              touchedFiles: ['app/src/AppModule.kt'],
+              error: 'KSP failed',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.match(midPhasePrompt, /Next phase after unblock: From phase 10 \(resume remaining steps of 08-android-di-worker-and-startup\.md\)/);
+  assert.match(midPhasePrompt, /Remaining steps in blocked phase:.*TelemetryErrorReportWorker.*CronistaApp/);
+
+  const lastStepPrompt = buildCloudUnblockPrompt({
+    sessionTitle: 'Sheet 4',
+    repoDir: '/repo',
+    branch: 'local-coder/test',
+    planDir: '/repo/local-plans/test',
+    activePlan,
+    report: {
+      results: [
+        {
+          id: '08-di-worker',
+          fileName: '08-android-di-worker-and-startup.md',
+          status: 'partial',
+          plan: {
+            steps: [
+              { id: 1, description: 'Provide DAOs', files: ['app/src/AppModule.kt'] },
+              { id: 2, description: 'Create Worker', files: ['app/src/TelemetryErrorReportWorker.kt'] },
+              { id: 3, description: 'Hook CronistaApp', files: ['app/src/CronistaApp.kt'] },
+            ],
+          },
+          steps: [
+            { id: 1, status: 'committed', description: 'Provide DAOs', touchedFiles: ['app/src/AppModule.kt'] },
+            { id: 2, status: 'committed', description: 'Create Worker', touchedFiles: ['app/src/TelemetryErrorReportWorker.kt'] },
+            { id: 3, status: 'rolled_back', description: 'Hook CronistaApp', touchedFiles: ['app/src/CronistaApp.kt'], error: 'err' },
+          ],
+        },
+      ],
+    },
+  });
+  assert.match(lastStepPrompt, /Next phase after unblock: From phase 11$/m);
+  assert.doesNotMatch(lastStepPrompt, /Remaining steps in blocked phase:/);
+});
+
+test('formatNumberedFileSnippet preserves structural anchors and buildFrameworkHints detects Hilt/KSP', () => {
+  const filler = Array.from({ length: 120 }, (_, i) => `    fun fillerMethod${i}() = ${i}`).join('\n');
+  const kotlinFile = [
+    'package com.cronista.espectro.core.di',
+    'import dagger.Module',
+    'import dagger.Provides',
+    ...Array.from({ length: 45 }, (_, i) => `// padding header line ${i}`),
+    '@Module',
+    '@InstallIn(SingletonComponent::class)',
+    'abstract class AppModule {',
+    filler,
+    '    companion object {',
+    '        @Provides',
+    '        fun provideSpecialDao(db: AppDatabase) = db.specialDao()',
+    '    }',
+    filler,
+    '    fun targetKeywordAnchor() = "telemetryCollectorTarget"',
+    '}',
+  ].join('\n');
+
+  const excerpt = formatNumberedFileSnippet(
+    'app/src/AppModule.kt',
+    kotlinFile,
+    3600,
+    'telemetryCollectorTarget'
+  );
+  assert.match(excerpt, /abstract class AppModule/);
+  assert.match(excerpt, /companion object \{/);
+  assert.match(excerpt, /telemetryCollectorTarget/);
+
+  const ktHints = buildFrameworkHints(
+    ['app/src/AppModule.kt'],
+    '@Module\nabstract class AppModule {\n  @Provides fun x() = BuildConfig.VERSION_NAME\n}'
+  );
+  assert.match(ktHints, /Kotlin\/Hilt\/KSP guardrails/);
+  assert.match(ktHints, /companion object/);
+  assert.match(ktHints, /@Inject constructor/);
+
+  assert.equal(buildFrameworkHints(['src/index.mjs'], '@Module abstract class Foo'), '');
+  assert.equal(buildFrameworkHints(['app/src/Plain.kt'], 'data class Plain(val x: Int)'), '');
 });

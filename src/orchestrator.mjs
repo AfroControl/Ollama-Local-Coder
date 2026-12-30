@@ -1,10 +1,160 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { checkpoint, getDiffStat, prepareWorkBranch, rollbackStep } from './git-guard.mjs';
 import { recommendModelsFromInstalled } from './model-catalog.mjs';
 import { applyPatchBatch, assertSafeRepoPath } from './patch-engine.mjs';
 import { discoverRelevantFiles, resolveCandidatePath } from './path-resolver.mjs';
 import { runWebResearch } from './web-research.mjs';
+
+const execFileAsync = promisify(execFile);
+
+const GENERIC_VERIFY_WRAPPER_RE =
+  /KSP failed with exit code|KspAAWorkerAction|Execution failed for task|BUILD FAILED/i;
+const COMPILER_LINE_RE =
+  /^(?:e:\s|\s*error:\s)|\[Dagger\/[^\]]+\]|\b(Unresolved reference|Type mismatch|Cannot access|Overload resolution ambiguity|MissingBinding|DuplicateBindings|Compilation error|error TS\d+|error\[E\d+\])\b/;
+const STRUCTURAL_ANCHOR_RE =
+  /^\s*(?:@(?:Module|InstallIn|HiltAndroidApp|HiltWorker|AndroidEntryPoint|Qualifier)\b|(?:abstract\s+|open\s+|sealed\s+|data\s+)?class\s+\w+|(?:companion\s+)?object\b|interface\s+\w+|export\s+(?:default\s+)?(?:class|function)\s+\w+)/;
+
+/**
+ * Format verification failure output prioritizing real compiler/KSP/Dagger diagnostics
+ * ahead of generic Gradle wrapper text so retry prompts never lose root-cause lines.
+ */
+export function formatVerifyFailureFeedback(verifyRes, displayCommand = '') {
+  let compilerErrors = Array.isArray(verifyRes?.compiler_errors)
+    ? verifyRes.compiler_errors.filter((l) => typeof l === 'string' && l.trim())
+    : [];
+
+  if (compilerErrors.length === 0 && typeof verifyRes?.tail === 'string' && verifyRes.tail.trim()) {
+    const tailLines = verifyRes.tail.split(/\r?\n/);
+    for (let i = 0; i < tailLines.length; i += 1) {
+      const line = tailLines[i];
+      if (!line.trim() || GENERIC_VERIFY_WRAPPER_RE.test(line)) continue;
+      if (!COMPILER_LINE_RE.test(line)) continue;
+      compilerErrors.push(line.trimEnd());
+      if (/\[Dagger\/[^\]]+\]/.test(line)) {
+        for (let j = i + 1; j < tailLines.length && j <= i + 3; j += 1) {
+          const cont = tailLines[j];
+          if (!cont.trim() || !/^\s+/.test(cont) || GENERIC_VERIFY_WRAPPER_RE.test(cont)) break;
+          compilerErrors.push(cont.trimEnd());
+        }
+      }
+      if (compilerErrors.length >= 18) break;
+    }
+  }
+
+  const rawPrimary = typeof verifyRes?.triage?.primary_error === 'string'
+    ? verifyRes.triage.primary_error.trim()
+    : '';
+  let primaryError;
+  if (compilerErrors.length > 0 && (!rawPrimary || GENERIC_VERIFY_WRAPPER_RE.test(rawPrimary))) {
+    primaryError = compilerErrors.slice(0, 3).join(' | ');
+  } else if (compilerErrors.length > 0 && rawPrimary && !rawPrimary.includes(compilerErrors[0].trim())) {
+    primaryError = `${rawPrimary} — ${compilerErrors[0].trim()}`;
+  } else {
+    primaryError = rawPrimary || 'Verification command failed';
+  }
+
+  const triageText = JSON.stringify(verifyRes?.triage || verifyRes, null, 2);
+  const parts = [`Verification failed (${displayCommand}):`];
+  if (compilerErrors.length > 0) {
+    parts.push(`Exact compiler/processor diagnostics:\n${compilerErrors.join('\n')}`);
+  }
+  parts.push(triageText);
+  return {
+    primaryError,
+    feedback: parts.join('\n'),
+  };
+}
+
+/**
+ * Validate patch operations against a step's assigned files.
+ * If the model included valid edits for assigned files PLUS redundant edits touching
+ * files already committed in earlier steps of the same phase, drop only the redundant
+ * prior-step ops instead of discarding the entire attempt.
+ */
+export function filterAndValidateStepOps(plannedOps, assignedFiles = [], priorCommittedFiles = new Set()) {
+  const ops = Array.isArray(plannedOps) ? plannedOps : [];
+  const allowed = new Set(assignedFiles.map(normalizeRelScopePath).filter(Boolean));
+  const prior = new Set([...priorCommittedFiles].map(normalizeRelScopePath).filter(Boolean));
+
+  const inScope = [];
+  const redundantPrior = [];
+  const trulyOutOfScope = [];
+
+  for (const op of ops) {
+    const normPath = normalizeRelScopePath(op?.path);
+    if (normPath && allowed.has(normPath)) {
+      inScope.push(op);
+    } else if (normPath && prior.has(normPath)) {
+      redundantPrior.push(op);
+    } else {
+      trulyOutOfScope.push(op);
+    }
+  }
+
+  if (trulyOutOfScope.length === 0 && inScope.length > 0 && redundantPrior.length > 0) {
+    return {
+      ok: true,
+      operations: inScope,
+      droppedRedundantPaths: [...new Set(redundantPrior.map((op) => normalizeRelScopePath(op.path)))],
+    };
+  }
+
+  if (trulyOutOfScope.length > 0 || (inScope.length === 0 && redundantPrior.length > 0)) {
+    const badOp = trulyOutOfScope[0] || redundantPrior[0];
+    const badPath = normalizeRelScopePath(badOp?.path) || '(empty)';
+    return {
+      ok: false,
+      error: `Scope error: operation targets "${badPath}" which is outside this step's assigned files (${assignedFiles.join(', ')}). Only emit operations for the assigned files.`,
+    };
+  }
+
+  return { ok: true, operations: inScope, droppedRedundantPaths: [] };
+}
+
+/**
+ * Return compact framework guardrails when editing Kotlin files that use Hilt/Dagger/BuildConfig.
+ */
+export function buildFrameworkHints(stepFiles = [], fileContext = '') {
+  const hasKotlin = (stepFiles || []).some((fp) => String(fp || '').endsWith('.kt'));
+  if (!hasKotlin) return '';
+  if (!/@(?:Inject|Module|Provides|Binds|HiltWorker|AndroidEntryPoint)\b|\bBuildConfig\b/.test(fileContext || '')) {
+    return '';
+  }
+  return [
+    'Kotlin/Hilt/KSP guardrails (follow strictly to avoid KSP PROCESSING_ERROR):',
+    '- In a `@Module abstract class`, place ALL `@Provides` methods inside `companion object { ... }` (never directly on the `abstract class`).',
+    '- Never add a nullable parameter with a Kotlin default value (`foo: Foo? = null`) directly to a Hilt/Dagger `@Inject constructor(...)`; if the dependency is optional or not bound in DI yet, keep a primary constructor with `= null` and a secondary `@Inject constructor(...)` accepting only currently bound dependencies.',
+    '- Use existing project `@Qualifier` annotations (e.g. `@ApplicationScope` for `CoroutineScope`) and check existing imports for `BuildConfig` instead of guessing its package.',
+  ].join('\n');
+}
+
+async function getRecentlyCommittedTargetFiles(repoDir, targetPaths = []) {
+  if (!targetPaths.length) return [];
+  const targetSet = new Set(targetPaths.map(normalizeRelScopePath).filter(Boolean));
+  if (targetSet.size === 0) return [];
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['log', '-n', '12', '--name-only', '--pretty=format:'],
+      { cwd: repoDir, timeout: 8000 }
+    );
+    const seen = new Set();
+    const matched = [];
+    for (const line of String(stdout || '').split(/\r?\n/)) {
+      const norm = normalizeRelScopePath(line);
+      if (norm && targetSet.has(norm) && !seen.has(norm)) {
+        seen.add(norm);
+        matched.push(norm);
+      }
+    }
+    return matched;
+  } catch {
+    return [];
+  }
+}
 
 const PLAN_SCHEMA = {
   type: 'object',
@@ -330,6 +480,21 @@ export function formatNumberedFileSnippet(relPath, content, maxChars = 12000, hi
         return parts.join('\n');
       };
 
+      // Reserve structural anchors (class/object/module/qualifier declarations) up to 55% of maxChars
+      const anchorBudget = Math.floor(maxChars * 0.55);
+      let anchorsAdded = 0;
+      for (let idx = headerEnd + 1; idx < lines.length && anchorsAdded < 6; idx += 1) {
+        if (!STRUCTURAL_ANCHOR_RE.test(lines[idx])) continue;
+        const winStart = Math.max(0, idx - 1);
+        const winEnd = Math.min(lines.length - 1, idx + 2);
+        const candidate = [...chosen, [winStart, winEnd]];
+        if (renderRanges(candidate).length <= anchorBudget) {
+          chosen.length = 0;
+          chosen.push(...mergeLineRanges(candidate));
+          anchorsAdded += 1;
+        }
+      }
+
       const maxWindowChars = Math.max(budget, maxChars);
       let currentLen = renderRanges(chosen).length;
 
@@ -614,6 +779,11 @@ export async function runOrchestratedTask(options) {
     explicitTargets.push({ path: clean, exists });
   }
 
+  const recentlyCommittedTargets = await getRecentlyCommittedTargetFiles(
+    repoDir,
+    explicitTargets.filter((t) => t.exists).map((t) => t.path)
+  );
+
   // Stage 3: Plan (14B, strict JSON)
   emit('plan_start', { model: verifyModel });
   const planPrompt = [
@@ -626,13 +796,16 @@ export async function runOrchestratedTask(options) {
     explicitTargets.length > 0
       ? `Required target files from task/phase spec (COPY these EXACT relative paths verbatim — do NOT invent alternative packages or directories, and do NOT add steps for files outside this list):\n${explicitTargets.map((t) => `- ${t.path} (${t.exists ? 'existing file — use action: "edit"' : 'NEW file — use action: "create"'})`).join('\n')}`
       : '',
+    recentlyCommittedTargets.length > 0
+      ? `Target files already modified in recent commits on the current branch (inspect their current contents and SKIP any requirement already implemented — plan steps ONLY for remaining unimplemented work):\n${recentlyCommittedTargets.map((p) => `- ${p}`).join('\n')}`
+      : '',
     `Resolved candidate files:\n${discovery.files.map((f) => `- ${f}`).join('\n') || '(none)'}`,
     discovery.knownPaths.length > 0
       ? `Known repository paths (sample):\n${discovery.knownPaths.slice(0, 80).join('\n')}`
       : '',
     extractedSummary ? `Extracted context:\n${extractedSummary.slice(0, 4000)}` : '',
     webResearch?.ok && webResearch.summaryText ? webResearch.summaryText : '',
-    'Rules: Use ONLY exact relative paths from the repository for existing files. Prefer minimal edits (1-3 files). Do not invent nonexistent paths unless action is "create". NEVER create no-op steps whose goal is to leave a file unchanged, verify no changes, or "ensure X remains unchanged"; every step MUST actually create or edit at least one file.',
+    'Rules: Use ONLY exact relative paths from the repository for existing files. Prefer minimal edits (1-3 files). Do not invent nonexistent paths unless action is "create". NEVER create no-op steps whose goal is to leave a file unchanged, verify no changes, or "ensure X remains unchanged"; every step MUST actually create or edit at least one file. If a target file already implements part or all of a requirement in its current contents on disk, skip that requirement and plan steps ONLY for missing work.',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -779,6 +952,8 @@ export async function runOrchestratedTask(options) {
 
   // Stage 5: Implement & Verify loop (7B x2 -> 14B x1 -> rollback)
   let committedSteps = 0;
+  const committedStepHistory = [];
+  const priorCommittedFiles = new Set();
 
   for (let stepIdx = 0; stepIdx < plan.steps.length; stepIdx += 1) {
     const step = plan.steps[stepIdx];
@@ -839,6 +1014,7 @@ export async function runOrchestratedTask(options) {
       );
       const hintText = [step.description, task, feedback].filter(Boolean).join('\n');
       const fileContext = await loadStepFiles(repoDir, step.files, maxCharsPerFile, hintText);
+      const frameworkHints = buildFrameworkHints(step.files || [], fileContext);
       const patchMaxTokens =
         role === 'verify'
           ? 4096
@@ -851,11 +1027,16 @@ export async function runOrchestratedTask(options) {
         `Implement step ${step.id} of the plan using exact surgical SEARCH/REPLACE edits.`,
         `Overall task:\n${task}`,
         `Step goal:\n${step.description}`,
+        `Assigned files for THIS step ONLY (do NOT emit operations for any other path): ${(step.files || []).join(', ')}`,
+        committedStepHistory.length > 0
+          ? `Already committed in earlier steps of this phase (DO NOT re-edit these files unless listed in Assigned files above):\n${committedStepHistory.map((s) => `- Step #${s.id}: ${s.description} (${s.files.join(', ')})`).join('\n')}`
+          : '',
         specText ? `Spec excerpt:\n${specText.slice(0, 3000)}` : '',
         extractedSummary ? `Relevant codebase context (read-only reference):\n${extractedSummary.slice(0, 2500)}` : '',
         webResearch?.ok && webResearch.summaryText ? webResearch.summaryText : '',
         feedback ? `Previous attempt failed — fix this exact error:\n${feedback.slice(0, 3000)}` : '',
         `Current file contents (line numbers are for reference only — do NOT include line numbers in search/replace/content):\n\n${fileContext}`,
+        frameworkHints,
         [
           'Strict output rules:',
           '- For existing files, use type: "edit" with exact verbatim "search" and "replace" strings (must match exactly ONE location).',
@@ -900,27 +1081,29 @@ export async function runOrchestratedTask(options) {
       }
 
       const plannedOps = Array.isArray(patchPayload?.operations) ? patchPayload.operations : [];
-      const allowedFiles = new Set((step.files || []).map(normalizeRelScopePath));
-      const outOfScopeOp = plannedOps.find((op) => {
-        const normPath = normalizeRelScopePath(op?.path);
-        return !normPath || !allowedFiles.has(normPath);
-      });
-      if (outOfScopeOp) {
-        const badPath = normalizeRelScopePath(outOfScopeOp?.path) || '(empty)';
-        lastError = `Scope error: operation targets "${badPath}" which is outside this step's assigned files (${step.files.join(', ')}). Only emit operations for the assigned files.`;
+      const scopeCheck = filterAndValidateStepOps(plannedOps, step.files || [], priorCommittedFiles);
+      if (!scopeCheck.ok) {
+        lastError = scopeCheck.error;
         feedback = lastError;
         emit('step_attempt_failed', { stepId: step.id, attempt, phase: 'scope', error: lastError });
         continue;
+      }
+      if (scopeCheck.droppedRedundantPaths.length > 0) {
+        emit('step_scope_filtered', {
+          stepId: step.id,
+          attempt,
+          droppedPaths: scopeCheck.droppedRedundantPaths,
+        });
       }
 
       emit('patch_apply_start', {
         stepId: step.id,
         attempt,
-        operations: plannedOps.length,
+        operations: scopeCheck.operations.length,
       });
       const patchResult = await applyPatchBatch({
         repoDir,
-        operations: plannedOps,
+        operations: scopeCheck.operations,
         dryRun,
       });
 
@@ -992,9 +1175,9 @@ export async function runOrchestratedTask(options) {
             createdFiles: lastCreated,
             allowDirty,
           });
-          const triageText = JSON.stringify(verifyRes?.triage || verifyRes, null, 2);
-          lastError = verifyRes?.triage?.primary_error || 'Verification command failed';
-          feedback = `Verification failed (${stepVerify.displayCommand}):\n${triageText}`;
+          const formatted = formatVerifyFailureFeedback(verifyRes, stepVerify.displayCommand);
+          lastError = formatted.primaryError;
+          feedback = formatted.feedback;
           emit('step_attempt_failed', {
             stepId: step.id,
             attempt,
@@ -1025,6 +1208,15 @@ export async function runOrchestratedTask(options) {
     }
 
     if (stepSucceeded) {
+      committedStepHistory.push({
+        id: step.id,
+        description: step.description,
+        files: [...lastTouched],
+      });
+      for (const fp of lastTouched) {
+        const norm = normalizeRelScopePath(fp);
+        if (norm) priorCommittedFiles.add(norm);
+      }
       stepResults.push({
         id: step.id,
         description: step.description,
@@ -1049,7 +1241,7 @@ export async function runOrchestratedTask(options) {
         status: 'rolled_back',
         attempts: attemptsUsed,
         model: lastModelUsed,
-        touchedFiles: lastTouched,
+        touchedFiles: lastTouched.length > 0 ? lastTouched : (step.files || []),
         error: lastError || 'Exhausted retry budget',
       });
       if (!blockedReason) {

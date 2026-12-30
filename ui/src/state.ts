@@ -58,6 +58,7 @@ export interface PlanFolderInfo {
   planName: string;
   planDir: string;
   phaseCount: number;
+  completedCount?: number;
   phases: Array<{
     index: number;
     id: string;
@@ -68,6 +69,8 @@ export interface PlanFolderInfo {
     verify: string;
     web: boolean;
     maxSteps: number | null;
+    completed?: boolean;
+    completedBy?: 'session' | 'git' | null;
   }>;
 }
 
@@ -124,6 +127,7 @@ export interface AppState {
   selectedPlanDir: string;
   selectedPhaseIds: string[];
   startFromPhase: string;
+  phaseListMode: 'collapsed' | 'normal' | 'expanded';
   sidebarOpen: boolean;
   optionsOpen: boolean;
   folderModal: FolderModalState | null;
@@ -174,6 +178,7 @@ export function createInitialState(capabilities: HostCapabilities): AppState {
     selectedPlanDir: '',
     selectedPhaseIds: [],
     startFromPhase: '1',
+    phaseListMode: 'normal',
     sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 880 : true,
     optionsOpen: false,
     folderModal: null,
