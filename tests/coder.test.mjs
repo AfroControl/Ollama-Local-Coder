@@ -14,11 +14,14 @@ import {
 import { OllamaMcpClient } from '../src/mcp-client.mjs';
 import {
   buildFrameworkHints,
+  extractFileLineRefs,
   extractReferencedPascalSymbols,
   extractUnresolvedSymbols,
   filterAndValidateStepOps,
   formatNumberedFileSnippet,
   formatVerifyFailureFeedback,
+  getRecentlyCommittedTargetInfo,
+  loadFailingLocationSnippets,
   parseCommandString,
   resolveSymbolImportHints,
   resolveVerifyCommandForStep,
@@ -1433,6 +1436,52 @@ test('extractUnresolvedSymbols, extractReferencedPascalSymbols, and resolveSymbo
     assert.ok(hints.some((l) => l.includes('import com.cronista.telemetry.AgentLogicFaultCollector')));
     assert.ok(hints.some((l) => l.includes('import com.cronista.telemetry.AgentFaultCode')));
     assert.ok(hints.some((l) => l.includes('import com.cronista.telemetry.AppErrorCollector')));
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('extractFileLineRefs, loadFailingLocationSnippets, and getRecentlyCommittedTargetInfo provide targeted retry and resume context', async () => {
+  const refs = extractFileLineRefs(
+    [
+      'java.lang.AssertionError at TelemetryErrorCollectorsTest.kt:12',
+      'e: file:///some/repo/AppErrorCollector.kt:5 Unresolved reference: Foo',
+    ].join('\n')
+  );
+  assert.equal(refs.length, 2);
+  assert.equal(refs[0].line, 12);
+  assert.equal(refs[1].line, 5);
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-retry-ctx-'));
+  try {
+    const testLines = Array.from({ length: 20 }, (_, idx) => `    // line ${idx + 1}`).join('\n');
+    const repoDir = await initTempGitRepo(tmpRoot, 'repo', {
+      'app/src/AppErrorCollector.kt': 'class AppErrorCollector\n',
+      'app/src/test/TelemetryErrorCollectorsTest.kt': `${testLines}\n`,
+    });
+
+    const snippets = await loadFailingLocationSnippets(
+      repoDir,
+      refs,
+      ['app/src/AppErrorCollector.kt'],
+      ['app/src/test/TelemetryErrorCollectorsTest.kt']
+    );
+    assert.match(snippets, /TelemetryErrorCollectorsTest\.kt:12/);
+    assert.match(snippets, />>> 12:/);
+    assert.doesNotMatch(snippets, /AppErrorCollector\.kt:5/);
+
+    await execFileAsync('git', ['checkout', '-b', 'local-coder/test-resume'], { cwd: repoDir });
+    await fs.writeFile(
+      path.join(repoDir, 'app/src/AppErrorCollector.kt'),
+      'class AppErrorCollector { fun bridge() {} }\n',
+      'utf8'
+    );
+    await execFileAsync('git', ['add', '.'], { cwd: repoDir });
+    await execFileAsync('git', ['commit', '-m', 'local-coder(11): add bridge helper'], { cwd: repoDir });
+
+    const info = await getRecentlyCommittedTargetInfo(repoDir, ['app/src/AppErrorCollector.kt']);
+    assert.deepEqual(info.files, ['app/src/AppErrorCollector.kt']);
+    assert.ok(info.commits.some((c) => c.includes('local-coder(11): add bridge helper')));
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }

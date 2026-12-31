@@ -13,7 +13,11 @@ const execFileAsync = promisify(execFile);
 const GENERIC_VERIFY_WRAPPER_RE =
   /KSP failed with exit code|KspAAWorkerAction|Execution failed for task|BUILD FAILED/i;
 const COMPILER_LINE_RE =
-  /^(?:e:\s|\s*error:\s)|\[Dagger\/[^\]]+\]|\b(Unresolved reference|Type mismatch|Cannot access|Overload resolution ambiguity|MissingBinding|DuplicateBindings|Compilation error|error TS\d+|error\[E\d+\])\b/;
+  /^(?:e:\s|\s*error:\s)|\[Dagger\/[^\]]+\]|\b(Unresolved reference|Type mismatch|Cannot access|Overload resolution ambiguity|MissingBinding|DuplicateBindings|Compilation error|error TS\d+|error\[E\d+\]|AssertionError|AssertionFailedError)\b|expected:</i;
+const MULTILINE_CONTINUATION_TRIGGER_RE =
+  /\[Dagger\/[^\]]+\]|^e:\s.*:\s*$|\b(?:AssertionError|AssertionFailedError)\b|expected:</i;
+const CONTINUATION_LINE_RE =
+  /^\s+|^(?:expected:|actual:|but was:|public |private |protected |override |at )/i;
 const STRUCTURAL_ANCHOR_RE =
   /^\s*(?:@(?:Module|InstallIn|HiltAndroidApp|HiltWorker|AndroidEntryPoint|Qualifier)\b|(?:abstract\s+|open\s+|sealed\s+|data\s+)?class\s+\w+|(?:companion\s+)?object\b|interface\s+\w+|export\s+(?:default\s+)?(?:class|function)\s+\w+)/;
 
@@ -33,11 +37,13 @@ export function formatVerifyFailureFeedback(verifyRes, displayCommand = '') {
       if (!line.trim() || GENERIC_VERIFY_WRAPPER_RE.test(line)) continue;
       if (!COMPILER_LINE_RE.test(line)) continue;
       compilerErrors.push(line.trimEnd());
-      if (/\[Dagger\/[^\]]+\]/.test(line)) {
-        for (let j = i + 1; j < tailLines.length && j <= i + 3; j += 1) {
+      if (MULTILINE_CONTINUATION_TRIGGER_RE.test(line)) {
+        let captured = 0;
+        for (let j = i + 1; j < tailLines.length && captured < 4; j += 1) {
           const cont = tailLines[j];
-          if (!cont.trim() || !/^\s+/.test(cont) || GENERIC_VERIFY_WRAPPER_RE.test(cont)) break;
+          if (!cont.trim() || !CONTINUATION_LINE_RE.test(cont) || GENERIC_VERIFY_WRAPPER_RE.test(cont)) break;
           compilerErrors.push(cont.trimEnd());
+          captured += 1;
         }
       }
       if (compilerErrors.length >= 18) break;
@@ -260,10 +266,128 @@ export async function resolveSymbolImportHints(repoDir, symbols = [], knownPaths
   return lines;
 }
 
-async function getRecentlyCommittedTargetFiles(repoDir, targetPaths = []) {
-  if (!targetPaths.length) return [];
+/**
+ * Extract `file:line` references from verification errors/stack traces (e.g. failing tests).
+ */
+export function extractFileLineRefs(text = '') {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const re = /(?:file:\/\/)?([A-Za-z0-9_./\\-]+\.(?:kt|java|mjs|js|ts|tsx|py|go|rs)):(\d+)/g;
+  const out = [];
+  const seen = new Set();
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const rawFile = m[1];
+    const line = Number.parseInt(m[2], 10);
+    if (!Number.isFinite(line) || line < 1) continue;
+    const key = `${rawFile}:${line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ fileHint: rawFile, line });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+/**
+ * Load compact read-only snippets (±8 lines) around failing test/error locations outside `excludeFiles`.
+ */
+export async function loadFailingLocationSnippets(
+  repoDir,
+  refs = [],
+  excludeFiles = [],
+  knownPaths = []
+) {
+  if (!Array.isArray(refs) || refs.length === 0) return '';
+  const excludeSet = new Set(excludeFiles.map(normalizeRelScopePath).filter(Boolean));
+  const normalizedKnown = Array.isArray(knownPaths)
+    ? knownPaths.map(normalizeRelScopePath).filter(Boolean)
+    : [];
+  const normRepoDir = path.resolve(repoDir).replace(/\\/g, '/').replace(/\/+$/, '');
+  const sections = [];
+  let totalChars = 0;
+
+  for (const ref of refs.slice(0, 3)) {
+    if (totalChars >= 1400) break;
+    const rawHint = String(ref?.fileHint || '').trim();
+    const lineNo = Number(ref?.line || 0);
+    if (!rawHint || !Number.isFinite(lineNo) || lineNo < 1) continue;
+
+    let decodedHint = rawHint;
+    try {
+      decodedHint = decodeURIComponent(rawHint);
+    } catch {
+      decodedHint = rawHint;
+    }
+    const cleanHint = decodedHint.replace(/\\/g, '/');
+
+    let relPath = null;
+    if (cleanHint.startsWith(`${normRepoDir}/`)) {
+      relPath = normalizeRelScopePath(cleanHint.slice(normRepoDir.length + 1));
+    } else if (!path.isAbsolute(cleanHint)) {
+      const candidate = normalizeRelScopePath(cleanHint);
+      try {
+        await fs.access(path.resolve(repoDir, candidate));
+        relPath = candidate;
+      } catch {
+        relPath = null;
+      }
+    }
+
+    if (!relPath) {
+      const base = path.posix.basename(cleanHint);
+      const fromKnown = normalizedKnown.find((p) => path.posix.basename(p) === base);
+      if (fromKnown) {
+        relPath = fromKnown;
+      } else {
+        try {
+          const { stdout } = await execFileAsync(
+            'git',
+            ['ls-files', '--', `*${base}`],
+            { cwd: repoDir, timeout: 5000 }
+          );
+          const match = String(stdout || '')
+            .split(/\r?\n/)
+            .map((l) => normalizeRelScopePath(l))
+            .find((p) => p && path.posix.basename(p) === base);
+          if (match) relPath = match;
+        } catch {
+          relPath = null;
+        }
+      }
+    }
+
+    if (!relPath || excludeSet.has(relPath)) continue;
+
+    try {
+      const { absPath } = await assertSafeRepoPath(repoDir, relPath);
+      const content = await fs.readFile(absPath, 'utf8');
+      const allLines = content.split(/\r?\n/);
+      const startIdx = Math.max(0, lineNo - 9);
+      const endIdx = Math.min(allLines.length - 1, lineNo + 7);
+      const bodyLines = [];
+      for (let idx = startIdx; idx <= endIdx; idx += 1) {
+        const marker = idx + 1 === lineNo ? '>>> ' : '    ';
+        bodyLines.push(`${marker}${idx + 1}: ${allLines[idx]}`);
+      }
+      const section = `FILE: ${relPath}:${lineNo}\n${bodyLines.join('\n')}`;
+      const remaining = 1400 - totalChars;
+      const clipped = section.length > remaining ? `${section.slice(0, Math.max(0, remaining - 3))}...` : section;
+      if (clipped.trim()) {
+        sections.push(clipped);
+        totalChars += clipped.length + 2;
+      }
+    } catch {
+      // Ignore unreadable or out-of-repo files
+    }
+  }
+
+  return sections.join('\n\n');
+}
+
+export async function getRecentlyCommittedTargetInfo(repoDir, targetPaths = []) {
+  if (!targetPaths.length) return { files: [], commits: [] };
   const targetSet = new Set(targetPaths.map(normalizeRelScopePath).filter(Boolean));
-  if (targetSet.size === 0) return [];
+  if (targetSet.size === 0) return { files: [], commits: [] };
   try {
     const { stdout } = await execFileAsync(
       'git',
@@ -279,9 +403,26 @@ async function getRecentlyCommittedTargetFiles(repoDir, targetPaths = []) {
         matched.push(norm);
       }
     }
-    return matched;
+    if (matched.length === 0) return { files: [], commits: [] };
+
+    let commits = [];
+    try {
+      const logRes = await execFileAsync(
+        'git',
+        ['log', '-n', '6', '--oneline', '--', ...matched],
+        { cwd: repoDir, timeout: 8000 }
+      );
+      commits = String(logRes.stdout || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+    } catch {
+      commits = [];
+    }
+    return { files: matched, commits };
   } catch {
-    return [];
+    return { files: [], commits: [] };
   }
 }
 
@@ -908,7 +1049,7 @@ export async function runOrchestratedTask(options) {
     explicitTargets.push({ path: clean, exists });
   }
 
-  const recentlyCommittedTargets = await getRecentlyCommittedTargetFiles(
+  const recentlyCommittedInfo = await getRecentlyCommittedTargetInfo(
     repoDir,
     explicitTargets.filter((t) => t.exists).map((t) => t.path)
   );
@@ -925,8 +1066,17 @@ export async function runOrchestratedTask(options) {
     explicitTargets.length > 0
       ? `Required target files from task/phase spec (COPY these EXACT relative paths verbatim — do NOT invent alternative packages or directories, and do NOT add steps for files outside this list):\n${explicitTargets.map((t) => `- ${t.path} (${t.exists ? 'existing file — use action: "edit"' : 'NEW file — use action: "create"'})`).join('\n')}`
       : '',
-    recentlyCommittedTargets.length > 0
-      ? `Target files already modified in recent commits on the current branch (inspect their current contents and SKIP any requirement already implemented — plan steps ONLY for remaining unimplemented work):\n${recentlyCommittedTargets.map((p) => `- ${p}`).join('\n')}`
+    recentlyCommittedInfo.files.length > 0
+      ? [
+          'Target files already modified in recent commits on the current branch (inspect their current contents and SKIP any requirement already implemented — plan steps ONLY for remaining unimplemented work):',
+          ...recentlyCommittedInfo.files.map((p) => `- ${p}`),
+          ...(recentlyCommittedInfo.commits.length > 0
+            ? [
+                'Recent commits touching these target files:',
+                ...recentlyCommittedInfo.commits.map((c) => `- ${c}`),
+              ]
+            : []),
+        ].join('\n')
       : '',
     `Resolved candidate files:\n${discovery.files.map((f) => `- ${f}`).join('\n') || '(none)'}`,
     discovery.knownPaths.length > 0
@@ -934,7 +1084,7 @@ export async function runOrchestratedTask(options) {
       : '',
     extractedSummary ? `Extracted context:\n${extractedSummary.slice(0, 4000)}` : '',
     webResearch?.ok && webResearch.summaryText ? webResearch.summaryText : '',
-    'Rules: Use ONLY exact relative paths from the repository for existing files. Prefer minimal edits (1-3 files). Do not invent nonexistent paths unless action is "create". NEVER create no-op steps whose goal is to leave a file unchanged, verify no changes, or "ensure X remains unchanged"; every step MUST actually create or edit at least one file. If a target file already implements part or all of a requirement in its current contents on disk, skip that requirement and plan steps ONLY for missing work.',
+    'Rules: Use ONLY exact relative paths from the repository for existing files. Prefer minimal edits (1-3 files). Do not invent nonexistent paths unless action is "create". NEVER create no-op steps whose goal is to leave a file unchanged, verify no changes, or "ensure X remains unchanged"; every step MUST actually create or edit at least one file. If a target file already implements part or all of a requirement in its current contents on disk, skip that requirement and plan steps ONLY for missing work. Keep changes within a single file cohesive (at most 1-2 steps per file, e.g., constructor/imports + implementation hooks); NEVER split tightly coupled edits in the same file into half-implemented intermediate steps that break compilation or existing tests.',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -952,10 +1102,11 @@ export async function runOrchestratedTask(options) {
         validate_json: true,
         think: false,
         temperature: 0.1,
+        repeat_penalty: 1.1,
         num_ctx: numCtx,
         max_tokens: 2048,
       },
-      600000
+      360000
     );
   } catch (err) {
     if (isAborted()) return makeCancelledReport();
@@ -1158,12 +1309,20 @@ export async function runOrchestratedTask(options) {
           : '';
       const patchMaxTokens =
         role === 'verify'
-          ? 4096
+          ? step.action === 'edit'
+            ? 2048
+            : 4096
           : step.action === 'create' || step.action === 'mixed'
             ? numCtx <= 4096
               ? 3072
               : 6144
             : 3072;
+      const patchTimeoutMs =
+        role === 'verify'
+          ? step.action === 'edit'
+            ? 300000
+            : 480000
+          : 240000;
       const patchPrompt = [
         `Implement step ${step.id} of the plan using exact surgical SEARCH/REPLACE edits.`,
         `Overall task:\n${task}`,
@@ -1175,7 +1334,7 @@ export async function runOrchestratedTask(options) {
         specText ? `Spec excerpt:\n${specText.slice(0, 3000)}` : '',
         extractedSummary ? `Relevant codebase context (read-only reference):\n${extractedSummary.slice(0, 2500)}` : '',
         webResearch?.ok && webResearch.summaryText ? webResearch.summaryText : '',
-        feedback ? `Previous attempt failed — fix this exact error:\n${feedback.slice(0, 3000)}` : '',
+        feedback ? `Previous attempt failed — fix this exact error:\n${feedback.slice(0, 3800)}` : '',
         `Current file contents (line numbers are for reference only — do NOT include line numbers in search/replace/content):\n\n${fileContext}`,
         proactiveImportsBlock,
         frameworkHints,
@@ -1205,10 +1364,11 @@ export async function runOrchestratedTask(options) {
             validate_json: true,
             think: false,
             temperature: 0.1,
+            repeat_penalty: 1.1,
             num_ctx: numCtx,
             max_tokens: patchMaxTokens,
           },
-          role === 'verify' ? 600000 : 240000
+          patchTimeoutMs
         );
         patchPayload = parseGeneratedJson(genRes, `Patch generator (${model})`);
       } catch (err) {
@@ -1327,10 +1487,22 @@ export async function runOrchestratedTask(options) {
             importHints.length > 0
               ? `Resolved missing imports from repository (ADD these exact imports at the top of the edited file):\n${importHints.join('\n')}`
               : '';
+          const failingSnippets = await loadFailingLocationSnippets(
+            repoDir,
+            extractFileLineRefs(`${formatted.primaryError}\n${formatted.feedback}`),
+            step.files || [],
+            discovery.knownPaths
+          );
+          const failingSnippetsBlock = failingSnippets
+            ? `Read-only context around failing test/error locations (DO NOT edit these files unless assigned to this step):\n${failingSnippets}`
+            : '';
           lastError = formatted.primaryError;
-          feedback = importHintsBlock
-            ? `${formatted.feedback.split('\n')[0]}\n${importHintsBlock}\n${formatted.feedback.split('\n').slice(1).join('\n')}`
-            : formatted.feedback;
+          const fbLines = formatted.feedback.split('\n');
+          const prefixBlocks = [importHintsBlock, failingSnippetsBlock].filter(Boolean);
+          feedback =
+            prefixBlocks.length > 0
+              ? `${fbLines[0]}\n${prefixBlocks.join('\n\n')}\n${fbLines.slice(1).join('\n')}`
+              : formatted.feedback;
           emit('step_attempt_failed', {
             stepId: step.id,
             attempt,
